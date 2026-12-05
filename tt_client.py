@@ -24,16 +24,25 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
 # Animationscodes, wie der Browser sie im move-Paket schickt
 ANIM_IDLE, ANIM_WALK, ANIM_BOAT = 0, 1, 7
 
+# Globaler Stopp für den Fleet-Modus: Strg+C im Hauptthread setzt das Event,
+# alle Account-Threads beenden sich dann über die alive-Prüfung.
+STOP = threading.Event()
+_print_lock = threading.Lock()
 
-def log(*a):
-    print(time.strftime("[%H:%M:%S]"), *a, flush=True)
+
+def log(*a, label=None):
+    stamp = time.strftime("[%H:%M:%S]")
+    prefix = f"[{label}]" if label else ""
+    with _print_lock:
+        print(stamp, prefix, *a, flush=True)
 
 
 class GameClient:
-    def __init__(self, url, token, debug=False):
+    def __init__(self, url, token, debug=False, label=""):
         self.url = url.rstrip("/")
         self.token = token
         self.debug = debug
+        self.label = label
         self.sio = socketio.Client(reconnection=False, logger=False, engineio_logger=False)
         self.you = None
         self.x = self.z = None
@@ -41,8 +50,12 @@ class GameClient:
         self.space = "town"
         self.kicked = None
         self.corrections = 0
+        self.last_error = None  # Grund der letzten abgelehnten Aktion (z. B. Wetter)
         self._ready = threading.Event()
         self._wire()
+
+    def log(self, *a):
+        log(*a, label=self.label)
 
     # ---------- Events ----------
     def _wire(self):
@@ -50,19 +63,19 @@ class GameClient:
 
         @sio.event
         def connect():
-            log("Verbunden mit", self.url)
+            self.log("Verbunden mit", self.url)
 
         @sio.event
         def connect_error(err):
-            log("Verbindungsfehler:", err)
+            self.log("Verbindungsfehler:", err)
 
         @sio.event
         def disconnect(*_):
-            log("Verbindung getrennt.")
+            self.log("Verbindung getrennt.")
 
         @sio.on("init")
         def on_init(data):
-            log(f"init erhalten (build {data.get('build')})")
+            self.log(f"init erhalten (build {data.get('build')})")
             self._set_you(data.get("you"))
 
         @sio.on("you")
@@ -74,18 +87,18 @@ class GameClient:
             self.corrections += 1
             self.x, self.z = data.get("x", self.x), data.get("z", self.z)
             self.space = data.get("space") or self.space
-            log(f"Server setzt Position -> ({self.x:.1f}, {self.z:.1f})")
+            self.log(f"Server setzt Position -> ({self.x:.1f}, {self.z:.1f})")
 
         @sio.on("kicked")
         def on_kicked(msg):
             self.kicked = msg
-            log("Vom Server gekickt:", msg)
+            self.log("Vom Server gekickt:", msg)
 
         if self.debug:
             @sio.on("*")
             def catch_all(event, *data):
                 if event not in ("snap", "clock"):
-                    log("<-", event, str(data)[:200])
+                    self.log("<-", event, str(data)[:200])
 
     def _set_you(self, you):
         if not you:
@@ -106,8 +119,8 @@ class GameClient:
         if not self._ready.wait(15):
             raise RuntimeError("Kein Spielstand vom Server erhalten – Token ungültig oder abgelaufen?")
         y = self.you
-        log(f"Eingeloggt als {y.get('name')} · Geld {y.get('money'):,} · Energie {y.get('energy')} · "
-            f"Position ({self.x:.1f}, {self.z:.1f})")
+        self.log(f"Eingeloggt als {y.get('name')} · Geld {y.get('money'):,} · Energie {y.get('energy')} · "
+                 f"Position ({self.x:.1f}, {self.z:.1f})")
 
     def close(self):
         if self.sio.connected:
@@ -115,7 +128,7 @@ class GameClient:
 
     @property
     def alive(self):
-        return self.sio.connected and not self.kicked
+        return self.sio.connected and not self.kicked and not STOP.is_set()
 
     # ---------- Aktionen ----------
     def act(self, type_, quiet=False, **payload):
@@ -123,17 +136,19 @@ class GameClient:
         try:
             res = self.sio.call("act", {**payload, "type": type_}, timeout=8)
         except socketio.exceptions.TimeoutError:
-            log(f"{type_}: keine Antwort (Timeout)")
+            self.log(f"{type_}: keine Antwort (Timeout)")
             return None
         if not isinstance(res, dict) or res.get("ok") is not True:
+            err = res.get("error") if isinstance(res, dict) else res
+            self.last_error = err if isinstance(err, str) else None
             if not quiet:
-                err = res.get("error") if isinstance(res, dict) else res
-                log(f"{type_}: abgelehnt -> {err}")
+                self.log(f"{type_}: abgelehnt -> {err}")
             return None
+        self.last_error = None
         if self.debug:
-            log(f"{type_} ->", res)
+            self.log(f"{type_} ->", res)
         if res.get("msg"):
-            log(f"{type_}: {res['msg']}")
+            self.log(f"{type_}: {res['msg']}")
         return res
 
     def send_pos(self, anim=ANIM_IDLE):
@@ -172,14 +187,14 @@ class GameClient:
             return False
         while self.alive and self.energy() < max(need, refill_to):
             if self.inv(food) <= 0:
-                log(f"Kein {food} mehr im Inventar.")
+                self.log(f"Kein {food} mehr im Inventar.")
                 break
             before = self.energy()
             if not self.act("item:use", item=food):
                 break
             time.sleep(0.6)  # auf 'you' warten
             after = self.energy()
-            log(f"{food} gegessen: Energie {before} -> {after} (noch {self.inv(food)} übrig)")
+            self.log(f"{food} gegessen: Energie {before} -> {after} (noch {self.inv(food)} übrig)")
             if after <= before:  # Maximum erreicht oder Server zieht nicht nach
                 break
         return self.energy() >= need

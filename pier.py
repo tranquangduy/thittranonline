@@ -15,7 +15,7 @@ import math
 import random
 import time
 
-from tt_client import ANIM_WALK, log
+from tt_client import ANIM_WALK
 
 SPOTS = [(-64.0, -73.4), (-60.5, -73.4), (-57.0, -73.4), (-53.5, -73.4)]
 CHU_HAI = (-46.5, -70.5)  # kurz vor dem NPC
@@ -29,7 +29,7 @@ def run(c, args):
 
     def goto(x, z):
         if math.hypot(x - c.x, z - c.z) > 0.5:
-            log(f"Laufe nach ({x:.1f}, {z:.1f}) …")
+            c.log(f"Laufe nach ({x:.1f}, {z:.1f}) …")
             c.travel(x, z, WALK_SPEED, ANIM_WALK)
 
     sx, sz = SPOTS[args.spot]
@@ -37,19 +37,19 @@ def run(c, args):
         goto(*CHU_HAI)
         c.act("fish:bait", packs=args.bait_packs)
     goto(sx, sz)
-    log(f"Am Angelplatz {args.spot}. Köder: {bait()}, Energie: {c.energy()}")
+    c.log(f"Am Angelplatz {args.spot}. Köder: {bait()}, Energie: {c.energy()}")
 
     try:
         while c.alive:
             if args.max_casts and stats["casts"] >= args.max_casts:
-                log("Maximale Anzahl Würfe erreicht.")
+                c.log("Maximale Anzahl Würfe erreicht.")
                 break
             if not c.ensure_energy(ENERGY_PER_CAST + args.min_energy, args.food, args.refill_to, args.eat):
-                log(f"Energie zu niedrig ({c.energy()}). Stopp.")
+                c.log(f"Energie zu niedrig ({c.energy()}). Stopp.")
                 break
             if bait() <= 0:
                 if not args.buy_bait:
-                    log("Keine Köder mehr. Stopp. (--buy-bait zum Nachkaufen)")
+                    c.log("Keine Köder mehr. Stopp. (--buy-bait zum Nachkaufen)")
                     break
                 goto(*CHU_HAI)
                 if not c.act("fish:bait", packs=args.bait_packs):
@@ -62,7 +62,7 @@ def run(c, args):
             if not r:
                 stats["errors"] += 1
                 if stats["errors"] >= 5:
-                    log("Zu viele Fehler hintereinander. Stopp.")
+                    c.log("Zu viele Fehler hintereinander. Stopp.")
                     break
                 time.sleep(2)
                 continue
@@ -70,8 +70,8 @@ def run(c, args):
             stats["casts"] += 1
             bite, window = r.get("biteIn", 0), r.get("window", 1400)
             wait = max(0, bite + args.hook_offset) / 1000
-            log(f"Wurf #{stats['casts']}: Biss in {bite} ms, Fenster {window} ms, "
-                f"anschlagen nach {wait:.2f} s (Köder übrig: {r.get('bait')})")
+            c.log(f"Wurf #{stats['casts']}: Biss in {bite} ms, Fenster {window} ms, "
+                  f"anschlagen nach {wait:.2f} s (Köder übrig: {r.get('bait')})")
             time.sleep(wait)
 
             h = c.act("fish:hook")
@@ -80,23 +80,23 @@ def run(c, args):
                 stats["caught"] += 1
                 stats["value"] += price
                 stats["fish"][name] = stats["fish"].get(name, 0) + 1
-                log(f"  -> gefangen: {name}" + (f" (~{price:,} đ)" if price else ""))
+                c.log(f"  -> gefangen: {name}" + (f" (~{price:,} đ)" if price else ""))
             else:
                 stats["missed"] += 1
-                log("  -> nichts gefangen")
+                c.log("  -> nichts gefangen")
             time.sleep(args.pause + random.uniform(0, args.jitter))
     except KeyboardInterrupt:
-        log("Abbruch durch Benutzer.")
+        c.log("Abbruch durch Benutzer.")
         c.act("fish:cancel", quiet=True)
 
     if args.sell and c.alive:
         goto(*CHU_HAI)
         c.act("fish:sell")
 
-    log("=" * 50)
-    log(f"Würfe: {stats['casts']}  Fänge: {stats['caught']}  Verpasst: {stats['missed']}  "
-        f"Positionskorrekturen vom Server: {c.corrections}")
+    c.log("=" * 50)
+    c.log(f"Würfe: {stats['casts']}  Fänge: {stats['caught']}  Verpasst: {stats['missed']}  "
+          f"Positionskorrekturen vom Server: {c.corrections}")
     if stats["value"]:
-        log(f"Geschätzter Wert: {stats['value']:,} đ")
+        c.log(f"Geschätzter Wert: {stats['value']:,} đ")
     for name, n in sorted(stats["fish"].items(), key=lambda x: -x[1]):
-        log(f"  {name}: {n}")
+        c.log(f"  {name}: {n}")

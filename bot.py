@@ -2,16 +2,27 @@
 """
 bot.py – Pentest-/Automatisierungs-Client für Thị Trấn Bình Minh.
 
-  python bot.py pier  [Optionen]   Angeln am Steg
-  python bot.py boat  [Optionen]   Mit dem Boot rausfahren und Netze auswerfen
+Ein Account:
+  python bot.py pier  [Optionen]     Angeln am Steg
+  python bot.py boat  [Optionen]     Mit dem Boot rausfahren und Netze auswerfen
+
+Mehrere Accounts (parallel, je ein Thread):
+  python bot.py fleet boat --ground xakhoi --keep --trips 0
+      Startet ALLE Accounts aus der .env (TT_TOKEN_1, TT_TOKEN_2, …) mit diesem
+      Standard-Modus und diesen Standard-Optionen. Pro Account lässt sich das
+      über TT_MODE_<n> / TT_ARGS_<n> in der .env einzeln überschreiben.
 """
 import argparse
 import os
+import re
+import shlex
 import sys
+import threading
+import time
 
-from tt_client import GameClient, log
 import boat
 import pier
+from tt_client import STOP, GameClient, log
 
 
 def load_dotenv(path=".env"):
@@ -24,9 +35,7 @@ def load_dotenv(path=".env"):
             os.environ.setdefault(k.strip(), v.strip().strip('"\''))
 
 
-def main():
-    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
-
+def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--url", default=os.environ.get("TT_URL", "https://thitranonline.com"))
     common.add_argument("--token", default=os.environ.get("TT_TOKEN"), help="Session-Token (oder TT_TOKEN in .env)")
@@ -39,6 +48,8 @@ def main():
     common.add_argument("--food", default="banh_mi",
                         help="Item-ID zum Essen (Standard banh_mi = Bánh mì thịt, +25 Energie)")
     common.add_argument("--refill-to", type=int, default=90, help="so lange essen, bis diese Energie erreicht ist")
+    common.add_argument("--max-reconnect", type=int, default=0,
+                        help="max. Neuverbindungen nach Abbruch (0 = unbegrenzt)")
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="mode", required=True)
@@ -56,23 +67,133 @@ def main():
     sb.add_argument("--ground", choices=list(boat.GROUNDS), default="ganbo", help="Fanggrund")
     sb.add_argument("--trips", type=int, default=1, help="Anzahl Ausfahrten (0 = bis Energie leer)")
     sb.add_argument("--hold", type=int, default=0, help="früher umkehren, z. B. bei 10 Fischen (0 = voll, 20)")
-    sb.add_argument("--keep", action="store_true", help="beim Anlegen bis zu 50 %% der Fische behalten")
+    sb.add_argument("--keep", action="store_true", help="beim Anlegen bis zu 50%% der Fische behalten")
     sb.add_argument("--boat-speed", type=float, default=8.0, help="m/s, Server-Maximum 10. Pentest: höher setzen")
     sb.add_argument("--haul-offset", type=int, default=150,
                     help="ms relativ zur Netzzeit. Pentest: -3000 = zu früh einholen")
+    sb.add_argument("--weather-wait", type=float, default=30,
+                    help="Sekunden warten bei rauer See, dann neuer Startversuch (statt abzubrechen)")
+    return p
 
-    args = p.parse_args()
+
+def run_one(args):
+    """Verbindet einen Account und fährt seinen Modus. Reißt die Verbindung ab, wird
+    automatisch eine neue Sitzung aufgebaut und weitergemacht (ein laufendes Boot
+    übernimmt boat.run von selbst). Beendet sich bei regulärem Ende, bei STOP (Strg+C),
+    beim Kick oder bei ungültigem Token."""
+    label = getattr(args, "label", "")
+    attempts = 0
+    while not STOP.is_set():
+        c = GameClient(args.url, args.token, debug=args.debug, label=label)
+        try:
+            c.connect()
+            attempts = 0  # erfolgreiche Verbindung: Reconnect-Zähler zurücksetzen
+            (pier if args.mode == "pier" else boat).run(c, args)
+            # Noch verbunden = regulär fertig (Energie/Köder leer). Sonst ist die
+            # Verbindung still abgerissen -> unten reconnecten.
+            if c.sio.connected or c.kicked or STOP.is_set():
+                return
+            c.log("Verbindung während des Laufs verloren.")
+        except Exception as e:  # Verbindungsabbruch o. Ä. – gleich reconnecten
+            msg = repr(e)
+            c.log("Verbindung/Lauf unterbrochen:", msg)
+            if c.kicked or "unauthorized" in msg.lower():
+                c.log("Konto woanders angemeldet oder Token ungültig – kein Reconnect.")
+                return
+        finally:
+            c.close()
+        if STOP.is_set():
+            return
+        attempts += 1
+        if args.max_reconnect and attempts > args.max_reconnect:
+            log(f"Mehr als {args.max_reconnect} Reconnects gescheitert – Stopp.", label=label)
+            return
+        wait = min(30.0, 3.0 * attempts)  # sanfter Backoff bis 30 s
+        log(f"Neuverbindung in {wait:.0f}s (Versuch {attempts}) …", label=label)
+        waited = 0.0
+        while not STOP.is_set() and waited < wait:
+            time.sleep(0.5)
+            waited += 0.5
+
+
+# ---------- Fleet: mehrere Accounts aus der .env ----------
+def collect_accounts(default_mode, default_args):
+    """Liest TT_TOKEN_<n> aus der Umgebung. Pro Account optional TT_MODE_<n>,
+    TT_ARGS_<n> (eigene Optionen) und TT_LABEL_<n> (Name im Log)."""
+    nums = sorted({int(m.group(1)) for k in os.environ
+                   for m in [re.fullmatch(r"TT_TOKEN_(\d+)", k)] if m})
+    accounts = []
+    for n in nums:
+        token = os.environ.get(f"TT_TOKEN_{n}")
+        if not token:
+            continue
+        accounts.append({
+            "token": token,
+            "label": os.environ.get(f"TT_LABEL_{n}", f"acc{n}"),
+            "mode": os.environ.get(f"TT_MODE_{n}", default_mode),
+            "args": os.environ.get(f"TT_ARGS_{n}", default_args),
+        })
+    return accounts
+
+
+def run_fleet(accounts):
+    parser = build_parser()
+    threads = []
+    seen = set()
+    for acc in accounts:
+        if acc["token"] in seen:
+            log(f"Token von {acc['label']} doppelt – übersprungen (sonst kickt der Account sich selbst).")
+            continue
+        seen.add(acc["token"])
+        argv = [acc["mode"], *shlex.split(acc["args"])]
+        try:
+            a = parser.parse_args(argv)
+        except SystemExit:
+            log(f"Ungültige Optionen für {acc['label']}: {acc['mode']} {acc['args']}")
+            continue
+        a.token = acc["token"]
+        a.label = acc["label"]
+        t = threading.Thread(target=run_one, args=(a,), name=acc["label"], daemon=True)
+        threads.append(t)
+        t.start()
+        time.sleep(1.5)  # Verbindungen staffeln, nicht alle gleichzeitig
+
+    if not threads:
+        log("Kein Account gestartet.")
+        return
+    log(f"{len(threads)} Account(s) gestartet. Strg+C beendet alle.")
+    try:
+        while any(t.is_alive() for t in threads):
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        log("Stoppe alle Accounts … (sie fahren noch zu Ende / verkaufen)")
+        STOP.set()
+        for t in threads:
+            t.join(timeout=25)
+    log("Fleet beendet.")
+
+
+def main():
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    argv = sys.argv[1:]
+
+    if argv and argv[0] == "fleet":
+        rest = argv[1:]
+        if not rest or rest[0] not in ("boat", "pier"):
+            sys.exit("Nutzung: bot.py fleet <boat|pier> [Standard-Optionen]")
+        default_mode = rest[0]
+        default_args = " ".join(shlex.quote(x) for x in rest[1:])
+        accounts = collect_accounts(default_mode, default_args)
+        if not accounts:
+            sys.exit("Keine Accounts in der .env gefunden. Trage TT_TOKEN_1, TT_TOKEN_2, … ein.")
+        run_fleet(accounts)
+        return
+
+    args = build_parser().parse_args(argv)
     if not args.token:
         sys.exit("Kein Token. Trage TT_TOKEN in .env ein oder nutze --token.")
-
-    c = GameClient(args.url, args.token, debug=args.debug)
-    try:
-        c.connect()
-        (pier if args.mode == "pier" else boat).run(c, args)
-    except RuntimeError as e:
-        log("Fehler:", e)
-    finally:
-        c.close()
+    args.label = ""
+    run_one(args)
 
 
 if __name__ == "__main__":

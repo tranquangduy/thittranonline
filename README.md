@@ -21,7 +21,39 @@ cp .env.example .env
 
 Dann den Token in `.env` eintragen. So bekommst du ihn: Im Browser einloggen, mit **F12** die Entwicklertools öffnen und in der **Konsole** `localStorage.getItem('token')` eingeben.
 
-⚠️ Der Server erlaubt **nur eine Sitzung pro Konto**. Sobald der Bot sich verbindet, wird der Browser ausgeloggt (Ereignis `kicked`), und umgekehrt.
+⚠️ Der Server erlaubt **nur eine Sitzung pro Konto**. Sobald der Bot sich verbindet, wird der Browser ausgeloggt (Ereignis `kicked`), und umgekehrt. Für mehrere Accounts brauchst du also mehrere **getrennte Spielkonten** mit je eigenem Token.
+
+## Mehrere Accounts gleichzeitig (fleet)
+
+Trage in der `.env` ein Token pro Konto ein:
+
+```
+TT_TOKEN_1=...
+TT_TOKEN_2=...
+TT_TOKEN_3=...
+```
+
+Dann startest du alle parallel mit einem Standard-Modus:
+
+```bash
+python bot.py fleet boat --ground xakhoi --keep --trips 0 --refill-to 30
+```
+
+Jeder Account läuft in einem eigenen Thread, bekommt einen eigenen Namen im Log (`[acc1]`, `[acc2]`, …) und macht dasselbe. **Strg+C** beendet alle sauber (sie fahren noch zu Ende und verkaufen).
+
+**Pro Account etwas anderes** (z. B. einer Boot, einer Angeln): in der `.env` überschreiben.
+
+```
+TT_LABEL_1=Boot-Haupt
+TT_MODE_1=boat
+TT_ARGS_1=--ground xakhoi --keep --trips 0 --refill-to 30
+
+TT_LABEL_2=Angler
+TT_MODE_2=pier
+TT_ARGS_2=--spot 0 --buy-bait --sell
+```
+
+`TT_MODE_<n>` / `TT_ARGS_<n>` haben Vorrang vor dem, was hinter `fleet` steht; wo sie fehlen, gilt der Standard aus der Befehlszeile. Dasselbe Token zweimal wird übersprungen, damit sich ein Konto nicht selbst auswirft.
 
 ## Benutzung
 

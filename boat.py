@@ -21,7 +21,7 @@ Bei Wetter 'drizzle' (raue See) lässt der Server keine Ausfahrt zu.
 import random
 import time
 
-from tt_client import ANIM_BOAT, ANIM_WALK, log
+from tt_client import ANIM_BOAT, ANIM_WALK
 
 BAC_LAM = (61.0, -71.0)          # kurz vor dem NPC
 DOCK = (51.5, -82.0)
@@ -41,6 +41,34 @@ def boat_state(c):
     return (c.you or {}).get("boat") or {}
 
 
+# Stichwörter, an denen wir eine wetterbedingte Ablehnung erkennen (raue See, Regen, Sturm).
+ROUGH_HINTS = ("mưa", "động", "bão", "gió", "biển")
+
+
+def start_boat(c, args):
+    """Holt ein Boot bei Bác Lâm. Bei rauer See (Server lehnt wegen Wetter ab) wartet der
+    Bot und versucht es erneut, statt aufzugeben. True, sobald der Start durch ist."""
+    while c.alive:
+        if c.act("boat:start"):
+            return True
+        err = c.last_error or ""
+        if any(h in err for h in ROUGH_HINTS):
+            c.log(f"Wetter zu rau – warte {args.weather_wait:.0f}s und versuche es erneut.")
+            waited = 0.0
+            while c.alive and waited < args.weather_wait:
+                time.sleep(0.5)
+                waited += 0.5
+            # Vor dem nächsten Versuch ggf. nachessen (isst nur, wenn nötig).
+            if not c.ensure_energy(START_ENERGY + NET_ENERGY + args.min_energy,
+                                   args.food, args.refill_to, args.eat):
+                c.log(f"Keine Energie/Bánh mì mehr ({c.energy()}). Stopp.")
+                return False
+            continue
+        c.log("Bootsstart abgelehnt (nicht wetterbedingt) – Abbruch.")
+        return False
+    return False
+
+
 def run(c, args):
     tx, tz = GROUNDS[args.ground]
     speed = min(args.boat_speed, 10.0)
@@ -53,19 +81,19 @@ def run(c, args):
             if not boat_state(c):
                 if not c.ensure_energy(START_ENERGY + NET_ENERGY + args.min_energy,
                                        args.food, args.refill_to, args.eat):
-                    log(f"Zu wenig Energie für eine Ausfahrt ({c.energy()}). Stopp.")
+                    c.log(f"Zu wenig Energie für eine Ausfahrt ({c.energy()}). Stopp.")
                     break
-                log("Laufe zu Bác Lâm …")
+                c.log("Laufe zu Bác Lâm …")
                 c.travel(*BAC_LAM, WALK_SPEED, ANIM_WALK)
-                if not c.act("boat:start"):
+                if not start_boat(c, args):
                     break
                 time.sleep(1.0)  # auf 'pos' / 'you' mit Boot warten
                 if not boat_state(c):
-                    log("Kein Boot im Spielstand – Abbruch.")
+                    c.log("Kein Boot im Spielstand – Abbruch.")
                     break
 
             # ---- 2./3. Rausfahren ----
-            log(f"Fahre zum Fanggrund '{args.ground}' ({tx}, {tz}) mit {speed} m/s …")
+            c.log(f"Fahre zum Fanggrund '{args.ground}' ({tx}, {tz}) mit {speed} m/s …")
             c.travel(*OPEN_WATER, speed, ANIM_BOAT)
             c.travel(tx + random.uniform(-3, 3), tz + random.uniform(-3, 3), speed, ANIM_BOAT)
 
@@ -76,24 +104,24 @@ def run(c, args):
                 count = b.get("count") or 0
                 cap = args.hold or HOLD
                 if count >= cap:
-                    log(f"Laderaum voll ({count}).")
+                    c.log(f"Laderaum voll ({count}).")
                     break
                 # Auf dem Boot essen; lehnt der Server das ab, fährt der Bot zurück.
                 if not c.ensure_energy(NET_ENERGY + args.min_energy, args.food, args.refill_to, args.eat):
-                    log(f"Energie zu niedrig ({c.energy()}), fahre zurück.")
+                    c.log(f"Energie zu niedrig ({c.energy()}), fahre zurück.")
                     break
                 r = c.act("boat:cast")
                 if not r:
                     fails += 1
                     total["failed"] += 1
                     if fails >= 3:
-                        log("Netz wird mehrfach abgelehnt – fahre zurück.")
+                        c.log("Netz wird mehrfach abgelehnt – fahre zurück.")
                         break
                     time.sleep(2)
                     continue
                 fails = 0
                 wait = (r.get("ms") or 4000) / 1000 + args.haul_offset / 1000
-                log(f"Netz ausgeworfen, ziehe ein nach {wait:.1f} s …")
+                c.log(f"Netz ausgeworfen, ziehe ein nach {wait:.1f} s …")
                 c.send_pos(ANIM_BOAT)
                 time.sleep(max(0, wait))
                 h = c.act("boat:haul")
@@ -103,24 +131,24 @@ def run(c, args):
                     nb = boat_state(c)
                     got = (nb.get("count") or 0) - count
                     total["fish"] += max(0, got)
-                    log(f"  -> +{got} Fang · Laderaum {nb.get('count')}/{cap} · Wert ~{(nb.get('value') or 0):,} đ")
+                    c.log(f"  -> +{got} Fang · Laderaum {nb.get('count')}/{cap} · Wert ~{(nb.get('value') or 0):,} đ")
                 time.sleep(args.pause + random.uniform(0, args.jitter))
 
             # ---- 6. Zurück und verkaufen ----
-            log("Fahre zurück zum Anleger …")
+            c.log("Fahre zurück zum Anleger …")
             c.travel(*OPEN_WATER, speed, ANIM_BOAT)
             c.travel(*DOCK, speed, ANIM_BOAT)
             time.sleep(0.5)
             if c.act("boat:end", **({"keep": True} if args.keep else {})):
                 trips += 1
-                log(f"Ausfahrt {trips} abgeschlossen.")
+                c.log(f"Ausfahrt {trips} abgeschlossen.")
             else:
-                log("Anlegen fehlgeschlagen – Abbruch.")
+                c.log("Anlegen fehlgeschlagen – Abbruch.")
                 break
             time.sleep(1.0)
     except KeyboardInterrupt:
-        log("Abbruch durch Benutzer. Das Boot bleibt draußen – beim nächsten Start fährt der Bot erst zurück.")
+        c.log("Abbruch durch Benutzer. Das Boot bleibt draußen – beim nächsten Start fährt der Bot erst zurück.")
 
-    log("=" * 50)
-    log(f"Ausfahrten: {trips}  Netze: {total['nets']}  Fische: {total['fish']}  "
-        f"abgelehnte Netze: {total['failed']}  Positionskorrekturen: {c.corrections}")
+    c.log("=" * 50)
+    c.log(f"Ausfahrten: {trips}  Netze: {total['nets']}  Fische: {total['fish']}  "
+          f"abgelehnte Netze: {total['failed']}  Positionskorrekturen: {c.corrections}")
