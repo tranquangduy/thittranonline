@@ -5,6 +5,7 @@ bot.py – Pentest-/Automatisierungs-Client für Thị Trấn Bình Minh.
 Ein Account:
   python bot.py pier  [Optionen]     Angeln am Steg
   python bot.py boat  [Optionen]     Mit dem Boot rausfahren und Netze auswerfen
+  python bot.py cage  [Optionen]     Lồng bè (Đảo Hải Ngọc): Tôm hùm einsetzen, ernten, Miete verlängern
 
 Mehrere Accounts (parallel, je ein Thread):
   python bot.py fleet boat --ground xakhoi --keep --trips 0
@@ -21,6 +22,7 @@ import threading
 import time
 
 import boat
+import cage
 import pier
 from tt_client import STOP, GameClient, log
 
@@ -73,7 +75,23 @@ def build_parser():
                     help="ms relativ zur Netzzeit. Pentest: -3000 = zu früh einholen")
     sb.add_argument("--weather-wait", type=float, default=30,
                     help="Sekunden warten bei rauer See, dann neuer Startversuch (statt abzubrechen)")
+
+    sc = sub.add_parser("cage", parents=[common], help="Lồng bè: Giống thả, ernten, Miete verlängern")
+    sc.add_argument("--cage", default="", help="LB1–LB10 (Standard: der eigene gemietete Lồng bè)")
+    sc.add_argument("--recipe", choices=list(cage.RECIPES), default="tomhum",
+                    help="tomhum (90.000đ → 3 Tôm hùm), cua, hau (braucht Sò điệp), rong")
+    sc.add_argument("--qty", type=int, default=cage.MAX_QTY, help="Lứa pro Mẻ (1–4)")
+    sc.add_argument("--batches", type=int, default=0, help="Anzahl Mẻ (0 = endlos)")
+    sc.add_argument("--renew-days", type=float, default=1.9,
+                    help="so viele Spieltage vor Ablauf verlängern (Server erlaubt höchstens 2; 1 Tag = 12 min)")
+    sc.add_argument("--no-renew", dest="renew", action="store_false", help="Miete nicht automatisch verlängern")
+    sc.add_argument("--no-rent", dest="rent", action="store_false",
+                    help="den Platz NICHT neu mieten, wenn er frei ist (z. B. nach verpasster Verlängerung)")
+    sc.add_argument("--min-money", type=int, default=0, help="Geld-Reserve, die nicht ausgegeben wird")
     return p
+
+
+MODES = {"pier": pier, "boat": boat, "cage": cage}
 
 
 def run_one(args):
@@ -88,7 +106,7 @@ def run_one(args):
         try:
             c.connect()
             attempts = 0  # erfolgreiche Verbindung: Reconnect-Zähler zurücksetzen
-            (pier if args.mode == "pier" else boat).run(c, args)
+            MODES[args.mode].run(c, args)
             # Noch verbunden = regulär fertig (Energie/Köder leer). Sonst ist die
             # Verbindung still abgerissen -> unten reconnecten.
             if c.sio.connected or c.kicked or STOP.is_set():
@@ -127,11 +145,17 @@ def collect_accounts(default_mode, default_args):
         token = os.environ.get(f"TT_TOKEN_{n}")
         if not token:
             continue
+        mode = os.environ.get(f"TT_MODE_{n}") or default_mode
+        args = os.environ.get(f"TT_ARGS_{n}")
+        if args is None:
+            # Die Standard-Optionen der Befehlszeile passen nur zum Standard-Modus
+            # (z. B. --ground gibt es bei cage nicht) – sonst ohne Optionen starten.
+            args = default_args if mode == default_mode else ""
         accounts.append({
             "token": token,
             "label": os.environ.get(f"TT_LABEL_{n}", f"acc{n}"),
-            "mode": os.environ.get(f"TT_MODE_{n}", default_mode),
-            "args": os.environ.get(f"TT_ARGS_{n}", default_args),
+            "mode": mode,
+            "args": args,
         })
     return accounts
 
@@ -179,8 +203,8 @@ def main():
 
     if argv and argv[0] == "fleet":
         rest = argv[1:]
-        if not rest or rest[0] not in ("boat", "pier"):
-            sys.exit("Nutzung: bot.py fleet <boat|pier> [Standard-Optionen]")
+        if not rest or rest[0] not in MODES:
+            sys.exit("Nutzung: bot.py fleet <boat|pier|cage> [Standard-Optionen]")
         default_mode = rest[0]
         default_args = " ".join(shlex.quote(x) for x in rest[1:])
         accounts = collect_accounts(default_mode, default_args)

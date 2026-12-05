@@ -1,11 +1,12 @@
 # thitran-bot
 
-Ein Python-Client für **Thị Trấn Bình Minh** (thitranonline.com), mit dem du den eigenen Spielserver testen kannst. Er spricht direkt das Socket.IO-Protokoll des Servers und automatisiert zwei Arten zu angeln:
+Ein Python-Client für **Thị Trấn Bình Minh** (thitranonline.com), mit dem du den eigenen Spielserver testen kannst. Er spricht direkt das Socket.IO-Protokoll des Servers und automatisiert zwei Arten zu angeln sowie die Lồng-bè-Zucht:
 
 | Modus | Was passiert |
 |---|---|
 | `pier` | Angeln mit der Angel am Steg (Bến câu cá): auswerfen, auf den Biss warten, anschlagen |
 | `boat` | Bei Bác Lâm ein Boot holen, zum Fanggrund fahren, Netze auswerfen, zurückfahren und an die Fangflotte verkaufen |
+| `cage` | Lồng bè auf Đảo Hải Ngọc: Tôm hùm einsetzen, ernten, sofort nachsetzen und die Miete rechtzeitig verlängern |
 
 > Nur gegen den eigenen Server bzw. mit Erlaubnis des Betreibers einsetzen.
 
@@ -41,19 +42,35 @@ python bot.py fleet boat --ground xakhoi --keep --trips 0 --refill-to 30
 
 Jeder Account läuft in einem eigenen Thread, bekommt einen eigenen Namen im Log (`[acc1]`, `[acc2]`, …) und macht dasselbe. **Strg+C** beendet alle sauber (sie fahren noch zu Ende und verkaufen).
 
-**Pro Account etwas anderes** (z. B. einer Boot, einer Angeln): in der `.env` überschreiben.
+**Pro Account etwas anderes:** in der `.env` mit `TT_MODE_<n>` und `TT_ARGS_<n>` überschreiben. Beispiel: Account 1 fährt Boot, Account 2 züchtet Tôm hùm im Lồng bè LB5.
 
 ```
-TT_LABEL_1=Boot-Haupt
-TT_MODE_1=boat
-TT_ARGS_1=--ground xakhoi --keep --trips 0 --refill-to 30
+# Account 1: Boot. Modus und Optionen kommen aus der fleet-Befehlszeile.
+TT_TOKEN_1=...
+TT_LABEL_1=Boot
 
-TT_LABEL_2=Angler
-TT_MODE_2=pier
-TT_ARGS_2=--spot 0 --buy-bait --sell
+# Account 2: Tôm hùm im Lồng bè LB5 (der Account muss LB5 gemietet haben und auf Đảo Hải Ngọc stehen)
+TT_TOKEN_2=...
+TT_LABEL_2=Lobster
+TT_MODE_2=cage
+TT_ARGS_2=--cage LB5 --recipe tomhum --qty 4
 ```
 
-`TT_MODE_<n>` / `TT_ARGS_<n>` haben Vorrang vor dem, was hinter `fleet` steht; wo sie fehlen, gilt der Standard aus der Befehlszeile. Dasselbe Token zweimal wird übersprungen, damit sich ein Konto nicht selbst auswirft.
+Starten:
+
+```bash
+.venv/bin/python bot.py fleet boat --ground xakhoi --keep --trips 0 --refill-to 30
+```
+
+Account 1 nimmt den Standard-Modus `boat` mit den Optionen aus der Befehlszeile. Account 2 läuft wegen `TT_MODE_2=cage` mit seinen eigenen `TT_ARGS_2`. Die Standard-Optionen der Befehlszeile gelten nur für Accounts im Standard-Modus. Fehlt bei einem anderen Modus `TT_ARGS_<n>`, startet er mit den Voreinstellungen (bei `cage`: der eigene Lồng bè, 4 Lứa Tôm hùm). Ist ein `TT_TOKEN_<n>` leer, wird der Account übersprungen. Dasselbe Token zweimal wird ebenfalls übersprungen, damit sich ein Konto nicht selbst auswirft.
+
+Weiteres Beispiel, ein Angler am Steg:
+
+```
+TT_LABEL_3=Angler
+TT_MODE_3=pier
+TT_ARGS_3=--spot 0 --buy-bait --sell
+```
 
 ## Benutzung
 
@@ -91,6 +108,35 @@ python bot.py boat --keep                       # beim Anlegen bis zu 50 % der F
 | `--haul-offset MS` | Wann das Netz eingeholt wird, relativ zur Netzzeit (Standard +150 ms) |
 
 Voraussetzungen im Spiel: mindestens Level 2, 10 Energie für die Ausfahrt und 3 pro Netz. Bei Regen (`drizzle`) lässt der Server keine Ausfahrt zu.
+
+### Lồng bè (Đảo Hải Ngọc)
+
+```bash
+python bot.py cage                       # eigener Lồng bè, 4 Lứa Tôm hùm pro Mẻ, endlos, Miete automatisch verlängern
+python bot.py cage --cage LB5 --qty 2    # LB5, nur 2 Lứa pro Mẻ
+python bot.py fleet cage                 # alle Accounts aus der .env, jeder mit seinem eigenen Lồng bè
+```
+
+Der Bot läuft zum Stehplatz vor dem Lồng bè und wiederholt dann:
+
+1. **Leer** → Giống thả (`ls:shop:process`). Bei Tôm hùm kostet 1 Lứa 90.000đ und 2 Energie und bringt 3 Tôm hùm. 4 Lứa pro Mẻ = 360.000đ.
+2. **Fertig** → ernten (`ls:shop:collect`). Tôm hùm und Cua kommen in den Fischkorb.
+3. **Miete läuft aus** → verlängern (`ls:shop:renew`, 90.000đ für +7 Spieltage). Standardmäßig 1,9 Spieltage vor Ablauf, denn der Server erlaubt es erst ab 2 Tagen davor.
+4. **Platz frei** (z. B. Verlängerung verpasst, Gnadenfrist von 1 Tag vorbei) → den Platz neu mieten (`ls:shop:rent`).
+
+Zeiten in echt (1 Spieltag = 12 min): 1 Lứa Tôm hùm = 480 Spielminuten = 4 min. Die Lứa einer Mẻ laufen nacheinander. 4 Lứa dauern deshalb ≈ 12,8 min (mit Đê chắn sóng −20 %). Die Miete läuft 84 min, das Verlängerungsfenster ist 24 min lang.
+
+| Option | Bedeutung |
+|---|---|
+| `--cage LB1–LB10` | Welcher Lồng bè (Standard: der eigene gemietete). Ist der Platz frei, wird er gemietet. |
+| `--recipe` | `tomhum` (Standard), `cua` (Cua biển), `hau` (Ngọc trai, braucht 2 Sò điệp pro Lứa), `rong` (Rong nho) |
+| `--qty N` | Lứa pro Mẻ (1–4, Standard 4) |
+| `--batches N` | Nach N Mẻ aufhören (0 = endlos) |
+| `--renew-days X` | So viele Spieltage vor Ablauf verlängern (Standard 1,9, höchstens 2) |
+| `--no-renew` / `--no-rent` | Nicht verlängern / einen frei gewordenen Platz nicht neu mieten |
+| `--min-money N` | Geld-Reserve, die der Bot nicht ausgibt |
+
+Voraussetzung: Die Figur steht schon auf **Đảo Hải Ngọc**. Die Fähre fährt der Bot nicht. Fahr einmal im Browser rüber, danach speichert der Server die Position. Für die Energie (8 pro Mẻ) isst der Bot wie bei den anderen Modi Bánh mì aus dem Inventar. Die Tôm hùm verkauft er nicht, sie sammeln sich im Fischkorb.
 
 ### Energie automatisch aufladen
 
@@ -148,6 +194,17 @@ Werte im Spiel: Biss nach 3–9 s, 1.400 ms Zeit zum Anschlagen, 600 ms Toleranz
 | `boat:haul` | – | Boot darf seit dem Auswerfen höchstens 2,5 m getrieben sein |
 | `boat:end` | `{keep?}` | am Anleger (51.5, -82), Reichweite 12 m |
 
+**Lồng bè** (`/js/lamson-ui.js` → `openWorkshop`, `/shared/townlife.js` → `CAGES`, `CAGE_TERMS`, `CAGE_MACHINE`)
+
+| Aktion | Payload | Bemerkung |
+|---|---|---|
+| `ls:shop:process` | `{shop: "LB5", kind: "longbe", recipe, qty}` | max. 4 Lứa. Läuft schon etwas, kommt „Lồng bè đang chạy, chưa xong mẻ trước.“ |
+| `ls:shop:collect` | `{shop}` | wenn `longbe.readyAt <= clock` |
+| `ls:shop:renew` | `{shop}` | erst wenn `until − clock <= 2 × 1440`, 90.000đ |
+| `ls:shop:rent` | `{shop}` | 90.000đ, 7 Spieltage, 1 Lồng bè pro Person |
+
+Zustand: `you.lamson.shops.LB5 = {owner, name, since, until, longbe: {recipe, qty, out, readyAt} | null}`. Er kommt mit `you` und als Teil-Update `ls`. Die Spielzeit (`clock.c` bzw. `init.clock`) ist in Spielminuten, 2 pro echter Sekunde. Die Insel liegt in derselben Welt wie die Stadt, aber um 180° gedreht: Welt = (168 − x, −340 − z). Stehplatz LB5: (331, −356), Reichweite 3 m.
+
 **Inventar** (`/js/panels.js`, `/shared/world.js` → `ITEMS`)
 
 | Aktion | Payload | Bemerkung |
@@ -174,7 +231,8 @@ Der Laderaum fasst 20 Fische. Die Fangflotte zahlt 65 % des Marktpreises. Die h�
 
 | Datei | Inhalt |
 |---|---|
-| `bot.py` | Einstiegspunkt mit den Kommandos `pier` und `boat` |
+| `bot.py` | Einstiegspunkt mit den Kommandos `pier`, `boat`, `cage` und `fleet` |
 | `tt_client.py` | Verbindung, `act()`, Bewegung, Spielstand |
 | `pier.py` | Ablauf beim Angeln am Steg |
 | `boat.py` | Ablauf beim Bootsfischen |
+| `cage.py` | Ablauf beim Lồng bè (einsetzen, ernten, verlängern) |
