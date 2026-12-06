@@ -1,23 +1,23 @@
 """
-cage.py – Lồng bè auf Đảo Hải Ngọc (Khu nuôi lồng bè, Cô Tư): Giống thả, ernten, nachsetzen, Miete verlängern.
+cage.py – Lồng bè on Đảo Hải Ngọc (Khu nuôi lồng bè, Cô Tư): Giống thả, harvest, start the next batch, renew the lease.
 
-Ablauf (Endlosschleife, bis Strg+C oder Geld fehlt; ohne Energie/Essen wartet der Bot und verlängert weiter):
-  1. An den eigenen Lồng bè laufen (Stehplatz "front", Reichweite CAGE_TERMS.REACH = 3 m)
-  2. Leer             -> act ls:shop:process {shop, kind: 'longbe', recipe, qty}   (z. B. 4 Lứa Tôm hùm = 360.000đ)
-  3. Fertig           -> act ls:shop:collect {shop}   (Tôm hùm / Cua landen im Fischkorb, Ngọc trai in mats, Rong nho im Inventar)
-  4. Miete läuft aus  -> act ls:shop:renew {shop}     (90.000đ für +7 Spieltage, erst in den letzten 2 Spieltagen erlaubt)
-  5. Platz frei       -> act ls:shop:rent {shop}      (nur den mit --cage gewählten Platz, außer --no-rent)
-  Essen: Standard Khay cá tươi (--food ca_tuoi), packt fehlende aus passenden Fischen im Korb.
-  Optional --pack hai_san_cao_cap: geerntete Tôm hùm gleich zu Hải sản đại dương verpacken
-  (15.000đ + 5 Energie pro Thùng).
+Flow (endless loop until Ctrl+C or out of money; without energy/food the bot waits and keeps renewing):
+  1. Walk to your own Lồng bè (standing spot "front", reach CAGE_TERMS.REACH = 3 m)
+  2. Empty            -> act ls:shop:process {shop, kind: 'longbe', recipe, qty}   (e.g. 4 Lứa Tôm hùm = 360,000đ)
+  3. Ready            -> act ls:shop:collect {shop}   (Tôm hùm / Cua go to the fish basket, Ngọc trai to mats, Rong nho to the inventory)
+  4. Lease expiring   -> act ls:shop:renew {shop}     (90,000đ for +7 game days, only allowed in the last 2 game days)
+  5. Slot free        -> act ls:shop:rent {shop}      (only the slot chosen with --cage, unless --no-rent)
+  Food: Khay cá tươi by default (--food ca_tuoi), packs missing ones from suitable fish in the basket.
+  Optional --pack hai_san_cao_cap: pack harvested Tôm hùm straight into Hải sản đại dương
+  (15,000đ + 5 energy per Thùng).
 
-Daten aus /shared/townlife.js (CAGE_TERMS, CAGES, CAGE_MACHINE) und /shared/world-map.js (islePoint):
-  RENT 90.000đ · TERM_DAYS 7 · RENEW_DAYS 2 · GRACE_DAYS 1 · REACH 3.0 · max. 4 Lứa pro Mẻ
-  Spielzeit: 2 Spielminuten pro echter Sekunde -> 1 Spieltag = 12 min, Miete 7 Tage = 84 min,
-  Verlängerungsfenster 2 Tage = 24 min. Die Lứa einer Mẻ laufen nacheinander: 4 × 480 Spielminuten
-  (mit Đê chắn sóng −20 %) ≈ 1.536 Spielminuten ≈ 12,8 echte Minuten.
-Zustand: you.lamson.shops[<LBx>] = {owner, name, since, until, longbe: {recipe, qty, out, readyAt} | null}
-         kommt mit 'you' und als Teil-Update 'ls'.
+Data from /shared/townlife.js (CAGE_TERMS, CAGES, CAGE_MACHINE) and /shared/world-map.js (islePoint):
+  RENT 90,000đ · TERM_DAYS 7 · RENEW_DAYS 2 · GRACE_DAYS 1 · REACH 3.0 · max. 4 Lứa per Mẻ
+  Game time: 2 game minutes per real second -> 1 game day = 12 min, 7-day lease = 84 min,
+  renewal window 2 days = 24 min. The Lứa of a Mẻ run one after another: 4 × 480 game minutes
+  (with Đê chắn sóng −20 %) ≈ 1,536 game minutes ≈ 12.8 real minutes.
+State: you.lamson.shops[<LBx>] = {owner, name, since, until, longbe: {recipe, qty, out, readyAt} | null}
+       arrives with 'you' and as the partial update 'ls'.
 """
 import math
 import random
@@ -29,14 +29,14 @@ from tt_client import ANIM_IDLE, ANIM_WALK, GAME_MIN_PER_SEC
 
 RENT = 90000
 TERM_DAYS = 7
-RENEW_DAYS = 2      # Server erlaubt Verlängern erst, wenn until - clock <= 2 Spieltage
-GRACE_DAYS = 1      # nach Ablauf noch 1 Spieltag zum Verlängern / Ernten
+RENEW_DAYS = 2      # server only allows renewing once until - clock <= 2 game days
+GRACE_DAYS = 1      # after expiry, 1 more game day to renew / harvest
 REACH = 3.0
 MAX_QTY = 4
 WALK_SPEED = 4.0
-DAY = 1440          # Spielminuten pro Spieltag
+DAY = 1440          # game minutes per game day
 
-# Rezepte (CAGE_MACHINE.recipes). cost/energy jeweils pro Lứa.
+# Recipes (CAGE_MACHINE.recipes). cost/energy are per Lứa.
 RECIPES = {
     "tomhum": {"name": "Tôm hùm", "cost": 90000, "energy": 2, "minutes": 480, "bag": "fish", "item": "tom_hum", "per": 3},
     "cua":    {"name": "Cua biển", "cost": 55000, "energy": 2, "minutes": 360, "bag": "fish", "item": "cua_bien", "per": 3},
@@ -45,7 +45,7 @@ RECIPES = {
     "rong":   {"name": "Rong nho", "cost": 20000, "energy": 1, "minutes": 240, "bag": "inv", "item": "rong_nho", "per": 4},
 }
 
-# Đảo Hải Ngọc liegt in derselben Welt wie Bình Minh, aber um 180° gedreht:
+# Đảo Hải Ngọc is in the same world as Bình Minh, but rotated by 180°:
 # isleToWorld(x, z) = (168 − x, −340 − z)   (shared/world-map.js ISLE_ORIGIN)
 ISLE_ORIGIN = (168.0, -340.0)
 ISLAND_BOUNDS = (ISLE_ORIGIN[0] - 175, ISLE_ORIGIN[0] + 175, ISLE_ORIGIN[1] - 132, ISLE_ORIGIN[1] + 165)
@@ -58,12 +58,12 @@ def _isle_to_world(x, z):
 def _cages():
     out = {}
     for i in range(10):
-        x, z = -168 - (i % 2) * 10, -20 + (i // 2) * 18   # Lồng-Mitte, Inselkoordinaten
+        x, z = -168 - (i % 2) * 10, -20 + (i // 2) * 18   # Lồng center, island coordinates
         out[f"LB{i + 1}"] = {"center": _isle_to_world(x, z), "front": _isle_to_world(x + 5, z)}
     return out
 
 
-CAGES = _cages()   # z. B. LB5: front (331, -356)
+CAGES = _cages()   # e.g. LB5: front (331, -356)
 
 
 def on_island(c):
@@ -88,12 +88,12 @@ def find_my_cage(c):
 
 
 def fmt_left(game_min):
-    """Spielminuten -> 'X Tage Y h (≈ Z min echt)'."""
+    """Game minutes -> 'X d Y h (≈ Z min real time)'."""
     game_min = max(0, game_min)
     real = game_min / GAME_MIN_PER_SEC / 60
     d, h = int(game_min // DAY), int(game_min % DAY // 60)
-    txt = f"{d} Tg {h} h" if d else f"{h} h {int(game_min % 60)} min"
-    return f"{txt} (≈ {real:.0f} min echt)"
+    txt = f"{d} d {h} h" if d else f"{h} h {int(game_min % 60)} min"
+    return f"{txt} (≈ {real:.0f} min real time)"
 
 
 def have_of(c, bag, item):
@@ -105,16 +105,16 @@ def goto_cage(c, cid):
     if math.hypot(fx - c.x, fz - c.z) <= REACH - 1.0:
         return True
     if not on_island(c):
-        c.log(f"Du bist nicht auf Đảo Hải Ngọc (Position {c.x:.0f}, {c.z:.0f}). "
-              "Fahr einmal im Browser mit der Tàu cao tốc rüber – danach bleibt die Position gespeichert.")
+        c.log(f"You are not on Đảo Hải Ngọc (position {c.x:.0f}, {c.z:.0f}). "
+              "Take the Tàu cao tốc over once in the browser – the position is saved after that.")
         return False
-    c.log(f"Laufe zum Lồng bè {cid} ({fx:.1f}, {fz:.1f}) …")
+    c.log(f"Walking to Lồng bè {cid} ({fx:.1f}, {fz:.1f}) …")
     c.travel(fx, fz, WALK_SPEED, ANIM_WALK)
     return math.hypot(fx - c.x, fz - c.z) <= REACH - 0.5
 
 
 def plan_qty(c, args, rec):
-    """Wie viele Lứa sind mit Geld, Material und Energie drin? (0 = keine)"""
+    """How many Lứa do money, materials and energy allow? (0 = none)"""
     qty = max(1, min(MAX_QTY, args.qty))
     qty = min(qty, max(0, (c.money() - args.min_money) // rec["cost"]))
     if rec.get("needs"):
@@ -126,19 +126,19 @@ def plan_qty(c, args, rec):
 def run(c, args):
     rec = RECIPES[args.recipe]
     stats = {"batches": 0, "collected": 0, "spent": 0, "renewals": 0}
-    renew_at = min(max(args.renew_days, 0.05), RENEW_DAYS)  # in Spieltagen vor Ablauf
+    renew_at = min(max(args.renew_days, 0.05), RENEW_DAYS)  # in game days before expiry
     last_renew_try = 0.0
     last_ping = time.monotonic()
-    wait_key = None  # damit "Warte …" / "abgelaufen" nur einmal pro Zustand geloggt wird
+    wait_key = None  # so "Waiting …" / "expired" is only logged once per state
     packs = packing.parse_packs(args.pack, default="none")
     packed = {}
-    keeper = stall.Keeper(c, args)  # Sạp chợ nebenbei (--stall / TT_STALL_<n>)
+    keeper = stall.Keeper(c, args)  # Sạp chợ on the side (--stall / TT_STALL_<n>)
 
     def idle(seconds):
-        """In Häppchen warten, damit 'ls'-Updates und Strg+C greifen; ab und zu Position melden.
-        Mit Sạp: in der Wartezeit an der Sạp stehen (mehr Kunden), auffüllen, Kasse leeren."""
+        """Wait in small chunks so 'ls' updates and Ctrl+C get through; report the position now and then.
+        With a Sạp: stand at the Sạp while waiting (more customers), restock, empty the till."""
         nonlocal last_ping
-        end = time.monotonic() + seconds  # der Weg zur Sạp zählt zur Wartezeit
+        end = time.monotonic() + seconds  # the walk to the Sạp counts toward the wait
         keeper.service(stay=True)
         while c.alive and time.monotonic() < end:
             c.sleep(min(5.0, end - time.monotonic()))
@@ -146,30 +146,30 @@ def run(c, args):
                 c.send_pos(ANIM_IDLE)
                 last_ping = time.monotonic()
 
-    # Spielzeit abwarten (kommt mit init bzw. 'clock')
+    # Wait for the game time (arrives with init or 'clock')
     for _ in range(20):
         if c.clock_now() is not None or not c.alive:
             break
         time.sleep(0.5)
     if c.clock_now() is None:
-        c.log("Keine Spielzeit vom Server erhalten – Abbruch.")
+        c.log("No game time received from the server – aborting.")
         return
 
     cid = (args.cage or "").upper() or find_my_cage(c)
     if not cid:
-        c.log("Du hast keinen Lồng bè gemietet. Mit --cage LB1…LB10 einen Platz wählen (wird gemietet, wenn frei).")
+        c.log("You have not rented a Lồng bè. Pick a slot with --cage LB1…LB10 (it is rented if free).")
         return
     if cid not in CAGES:
-        c.log(f"Unbekannter Lồng bè {cid} (gültig: LB1–LB10).")
+        c.log(f"Unknown Lồng bè {cid} (valid: LB1–LB10).")
         return
-    c.log(f"Lồng bè {cid} · Rezept '{args.recipe}' ({rec['name']}) · {args.qty} Lứa pro Mẻ · "
-          f"verlängern {renew_at:g} Spieltage vor Ablauf" + ("" if args.renew else " (aus)"))
-    c.log("Essen: " + packing.menu_text(args) + " · Verpacken nach der Ernte: "
-          + (", ".join(packing.FISH_PACKS[p]["label"] for p in packs) or "aus"))
+    c.log(f"Lồng bè {cid} · recipe '{args.recipe}' ({rec['name']}) · {args.qty} Lứa per Mẻ · "
+          f"renew {renew_at:g} game days before expiry" + ("" if args.renew else " (off)"))
+    c.log("Food: " + packing.menu_text(args) + " · Pack after harvest: "
+          + (", ".join(packing.FISH_PACKS[p]["label"] for p in packs) or "off"))
 
     if not goto_cage(c, cid):
         if keeper.enabled and c.alive:
-            c.log("Lồng bè nicht erreichbar – der Bot betreut nur die Sạp.")
+            c.log("Lồng bè not reachable – the bot only tends the Sạp.")
             stall.keep(c, keeper)
         return
 
@@ -178,48 +178,48 @@ def run(c, args):
             now = c.clock_now()
             s = shops(c).get(cid)
 
-            # ---- Platz gehört uns nicht (mehr) ----
+            # ---- Slot is not (or no longer) ours ----
             if not s or s.get("owner") != my_id(c):
                 if s:
-                    c.log(f"{cid} ist an {s.get('name')} vermietet (noch {fmt_left(s.get('until', 0) - now)}). Stopp.")
+                    c.log(f"{cid} is rented to {s.get('name')} ({fmt_left(s.get('until', 0) - now)} left). Stopping.")
                     break
                 if not args.rent:
-                    c.log(f"{cid} ist nicht (mehr) gemietet. Stopp. (ohne --no-rent mietet der Bot ihn neu)")
+                    c.log(f"{cid} is not (or no longer) rented. Stopping. (without --no-rent the bot rents it again)")
                     break
                 if c.money() - args.min_money < RENT:
-                    c.log(f"Zu wenig Geld zum Mieten ({c.money():,}đ). Stopp.")
+                    c.log(f"Not enough money to rent ({c.money():,}đ). Stopping.")
                     break
                 if not goto_cage(c, cid):
                     break
                 if c.act("ls:shop:rent", shop=cid):
                     stats["spent"] += RENT
-                    c.log(f"{cid} für {RENT:,}đ gemietet ({TERM_DAYS} Spieltage).")
+                    c.log(f"Rented {cid} for {RENT:,}đ ({TERM_DAYS} game days).")
                     c.sleep(1.0)
                     continue
-                c.log("Mieten abgelehnt. Stopp.")
+                c.log("Rent rejected. Stopping.")
                 break
 
             until = s.get("until") or 0
             left = until - now
 
-            # ---- Miete verlängern ----
+            # ---- Renew the lease ----
             if args.renew and left <= renew_at * DAY and time.monotonic() - last_renew_try > 20:
                 last_renew_try = time.monotonic()
                 if c.money() - args.min_money < RENT:
-                    c.log(f"Miete läuft in {fmt_left(left)} ab, aber zu wenig Geld zum Verlängern ({c.money():,}đ).")
+                    c.log(f"Lease expires in {fmt_left(left)}, but not enough money to renew ({c.money():,}đ).")
                 elif goto_cage(c, cid) and c.act("ls:shop:renew", shop=cid, quiet=True):
                     stats["renewals"] += 1
                     stats["spent"] += RENT
                     c.sleep(1.0)
                     s = shops(c).get(cid) or s
-                    c.log(f"Miete verlängert ({RENT:,}đ) – läuft jetzt noch {fmt_left((s.get('until') or 0) - c.clock_now())}.")
+                    c.log(f"Lease renewed ({RENT:,}đ) – now {fmt_left((s.get('until') or 0) - c.clock_now())} left.")
                     continue
                 else:
-                    c.log(f"Verlängern abgelehnt: {c.last_error} – neuer Versuch in 20 s.")
+                    c.log(f"Renewal rejected: {c.last_error} – retrying in 20 s.")
 
             job = s.get("longbe")
 
-            # ---- Ernten ----
+            # ---- Harvest ----
             if job and (job.get("readyAt") or 0) <= now:
                 if not goto_cage(c, cid):
                     break
@@ -230,9 +230,9 @@ def run(c, args):
                     got = have_of(c, out_rec["bag"], out_rec["item"]) - before
                     got = got if got > 0 else (job.get("out") or 0)
                     stats["collected"] += got
-                    c.log(f"Geerntet: +{got} {out_rec['name']} (jetzt {have_of(c, out_rec['bag'], out_rec['item'])}).")
+                    c.log(f"Harvested: +{got} {out_rec['name']} (now {have_of(c, out_rec['bag'], out_rec['item'])}).")
                     if packs:
-                        # Energie für die nächste Mẻ übrig lassen
+                        # leave enough energy for the next Mẻ
                         reserve = rec["energy"] * max(1, min(MAX_QTY, args.qty)) + args.min_energy
                         for pid, n in packing.pack_all(c, args, packs, reserve).items():
                             packed[pid] = packed.get(pid, 0) + n
@@ -240,36 +240,36 @@ def run(c, args):
                     c.sleep(5)
                 continue
 
-            # ---- Neue Mẻ einsetzen ----
+            # ---- Start a new Mẻ ----
             if not job:
                 if args.batches and stats["batches"] >= args.batches:
-                    c.log(f"{args.batches} Mẻ erledigt.")
+                    c.log(f"{args.batches} Mẻ done.")
                     break
                 if left <= 0:
-                    # Gnadenfrist (1 Spieltag): Verlängern wird oben weiter versucht; danach ist der Platz frei
-                    # und wird (ohne --no-rent) neu gemietet.
+                    # Grace period (1 game day): renewal keeps being attempted above; after that the slot is free
+                    # and gets rented again (unless --no-rent).
                     if not args.renew and not args.rent:
-                        c.log(f"Miete abgelaufen ({cid}). Stopp.")
+                        c.log(f"Lease expired ({cid}). Stopping.")
                         break
                     if wait_key != ("expired", until):
                         wait_key = ("expired", until)
-                        c.log(f"Miete abgelaufen – Gnadenfrist noch {fmt_left(until + GRACE_DAYS * DAY - now)}.")
+                        c.log(f"Lease expired – grace period: {fmt_left(until + GRACE_DAYS * DAY - now)} left.")
                     idle(20)
                     continue
                 qty = plan_qty(c, args, rec)
                 if qty < 1:
-                    c.log(f"Zu wenig Geld/Material für 1 Lứa {rec['name']} (Geld {c.money():,}đ). Stopp.")
+                    c.log(f"Not enough money/materials for 1 Lứa {rec['name']} (money {c.money():,}đ). Stopping.")
                     break
                 need = rec["energy"] * qty + args.min_energy
                 if not packing.ensure_energy(c, args, need):
                     qty = min(qty, max(0, (c.energy() - args.min_energy) // rec["energy"]))
                     if qty < 1:
-                        # Nicht aufhören: sonst läuft die Miete ab. Energie regeneriert (2 pro Spielstunde
-                        # beim Ausruhen), oder es landen neue Khay cá tươi / Fische im Inventar.
+                        # Don't stop: otherwise the lease expires. Energy regenerates (2 per game hour
+                        # while resting), or new Khay cá tươi / fish land in the inventory.
                         if wait_key != ("energy", until):
                             wait_key = ("energy", until)
-                            c.log(f"Energie zu niedrig ({c.energy()}) und nichts zu essen – warte auf Regeneration "
-                                  "oder neues Essen im Inventar (Miete wird weiter verlängert).")
+                            c.log(f"Energy too low ({c.energy()}) and nothing to eat – waiting for regeneration "
+                                  "or new food in the inventory (the lease keeps being renewed).")
                         idle(60)
                         continue
                 if not goto_cage(c, cid):
@@ -281,31 +281,31 @@ def run(c, args):
                     c.sleep(0.8)
                     job = (shops(c).get(cid) or {}).get("longbe") or {}
                     ready = job.get("readyAt")
-                    eta = f"fertig in {fmt_left(ready - c.clock_now())}" if ready else ""
-                    c.log(f"Mẻ #{stats['batches']}: {qty} Lứa {rec['name']} eingesetzt "
-                          f"({rec['cost'] * qty:,}đ) · {eta} · Energie {c.energy()}")
+                    eta = f"ready in {fmt_left(ready - c.clock_now())}" if ready else ""
+                    c.log(f"Mẻ #{stats['batches']}: stocked {qty} Lứa {rec['name']} "
+                          f"({rec['cost'] * qty:,}đ) · {eta} · energy {c.energy()}")
                 else:
                     c.sleep(5)
                 continue
 
-            # ---- Warten bis zum nächsten Ereignis ----
+            # ---- Wait until the next event ----
             wake = [job.get("readyAt") or now]
             if args.renew and left > renew_at * DAY:
                 wake.append(until - renew_at * DAY)
             secs = (min(wake) - now) / GAME_MIN_PER_SEC
             if secs > 30 and wait_key != (job.get("readyAt"), until):
                 wait_key = (job.get("readyAt"), until)
-                c.log(f"Warte {secs / 60:.1f} min (Mẻ fertig in {fmt_left((job.get('readyAt') or now) - now)}, "
-                      f"Miete noch {fmt_left(left)}).")
+                c.log(f"Waiting {secs / 60:.1f} min (Mẻ ready in {fmt_left((job.get('readyAt') or now) - now)}, "
+                      f"lease {fmt_left(left)} left).")
             idle(max(1.0, min(secs + 1.0, 60.0)))
             time.sleep(random.uniform(0, args.jitter))
     except KeyboardInterrupt:
-        c.log("Abbruch durch Benutzer. Die laufende Mẻ läuft im Spiel weiter.")
+        c.log("Aborted by user. The running Mẻ keeps going in the game.")
 
     c.log("=" * 50)
-    c.log(f"Mẻ eingesetzt: {stats['batches']}  geerntet: {stats['collected']}  "
-          f"verlängert: {stats['renewals']}×  ausgegeben: {stats['spent']:,}đ  Positionskorrekturen: {c.corrections}")
+    c.log(f"Mẻ started: {stats['batches']}  harvested: {stats['collected']}  "
+          f"renewed: {stats['renewals']}×  spent: {stats['spent']:,}đ  position corrections: {c.corrections}")
     if packed:
-        c.log("Verpackt: " + ", ".join(f"{n}× {packing.FISH_PACKS[p]['name']}" for p, n in packed.items()))
+        c.log("Packed: " + ", ".join(f"{n}× {packing.FISH_PACKS[p]['name']}" for p, n in packed.items()))
     if keeper.summary():
         c.log(keeper.summary())

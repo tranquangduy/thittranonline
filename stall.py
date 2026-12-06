@@ -1,20 +1,20 @@
 """
-stall.py – Sạp chợ (Marktstand): Ware aus dem Inventar einräumen, Preise setzen, öffnen, Kasse leeren,
-Miete automatisch verlängern. Als eigener Modus (python bot.py stall) oder nebenbei in cage/boat/pier
-(Option --stall bzw. TT_STALL_<n> in der .env).
+stall.py – Sạp chợ (market stall): stock goods from the inventory, set prices, open, empty the till,
+renew the lease automatically. As its own mode (python bot.py stall) or on the side in cage/boat/pier
+(option --stall or TT_STALL_<n> in the .env).
 
-Protokoll (aus /js/panels.js openStall…, /shared/stalls.js):
+Protocol (from /js/panels.js openStall…, /shared/stalls.js):
   stall:view    {stall}               -> {stall: {id, kind, name, own, empty, open, stock: {item: {qty, price}},
                                                     till, lease: {status, left, canRenew}, until, zone}}
-  stall:renew   {stall}               aus der Ferne, wenn ≤ 2 Spieltage übrig (oder in der Gnadenfrist)
-  stall:open    {stall, open: true}   aus der Ferne
-  stall:price   {stall, item, price}  aus der Ferne
-  stall:stock   {stall, item, qty}    nur an der Sạp: qty > 0 aus dem Inventar einräumen (< 0 = zurück in die Tasche)
-  stall:collect {stall}               nur an der Sạp: Kasse (till) leeren
-  stall:rent    {stall, kind}         nur an der Sạp, 1 Sạp pro Person
-Werte (STALL): Miete 70.000đ (Hải Ngọc 60.000đ, Lâm Sơn 55.000đ) für 7 Spieltage, verlängern ab 2 Tage vor Ablauf,
-  Gnadenfrist 1 Tag, CAPACITY 40 Stück insgesamt, SLOTS 3 Warensorten gleichzeitig, Verkauf 5–22 Uhr
-  (Kunden kaufen auch offline). Steht der Besitzer ≤ 5 m daneben, kommen 1,5× so viele Kunden.
+  stall:renew   {stall}               remotely, when ≤ 2 game days are left (or during the grace period)
+  stall:open    {stall, open: true}   remotely
+  stall:price   {stall, item, price}  remotely
+  stall:stock   {stall, item, qty}    only at the Sạp: qty > 0 stocks from the inventory (< 0 = back into the bag)
+  stall:collect {stall}               only at the Sạp: empty the till
+  stall:rent    {stall, kind}         only at the Sạp, 1 Sạp per person
+Values (STALL): rent 70,000đ (Hải Ngọc 60,000đ, Lâm Sơn 55,000đ) for 7 game days, renewable from 2 days before expiry,
+  grace period 1 day, CAPACITY 40 items in total, SLOTS 3 kinds of goods at once, sales 5:00–22:00
+  (customers buy while you are offline too). If the owner stands ≤ 5 m away, 1.5× as many customers come.
 """
 import math
 import time
@@ -24,12 +24,12 @@ from tt_client import ANIM_IDLE, ANIM_WALK
 CAPACITY = 40
 SLOTS = 3
 RENEW_DAYS = 2
-RENEW_AT = 1.9        # so viele Spieltage vor Ablauf verlängern (Server erlaubt höchstens 2)
+RENEW_AT = 1.9        # renew this many game days before expiry (server allows at most 2)
 DAY = 1440
 PRESENCE_DIST = 5.0
 WALK_SPEED = 4.0
-CHECK_EVERY = 60.0    # Sekunden zwischen zwei stall:view (Verlängern, Öffnen, Preise)
-TILL_TRIP = 100_000   # ab so viel Geld in der Kasse lohnt ein Extra-Gang zur Sạp (boat/pier)
+CHECK_EVERY = 60.0    # seconds between two stall:view calls (renew, open, prices)
+TILL_TRIP = 100_000   # from this much money in the till, an extra trip to the Sạp is worth it (boat/pier)
 
 KINDS = {
     "an_uong": ("ca_phe", "banh_mi", "nuoc_ngot", "tra_sua", "com_tam"),
@@ -40,7 +40,7 @@ KINDS = {
 ITEM_NAMES = {"ca_tuoi": "Khay cá tươi", "muc_tuoi": "Mực ống tươi", "hai_san_cao_cap": "Hải sản đại dương"}
 DEFAULT_PRICES = "ca_tuoi=28000,muc_tuoi=40000,hai_san_cao_cap=110000"
 
-# ---------- Lage der Sạp (Weltkoordinaten) ----------
+# ---------- Sạp locations (world coordinates) ----------
 REGIONS = {  # /shared/world-map.js REGIONS
     "haingoc": (168 - 175, 168 + 175, -340 - 132, -340 + 165),
     "lamson": (1000 - 170, 1000 + 170, 170 - 120, 170 + 120),
@@ -56,7 +56,7 @@ def region_of(x, z):
 
 
 def _stalls():
-    reach = 0.9 + 1.1  # STALL.D / 2 + 1.1: Stehplatz vor der Theke
+    reach = 0.9 + 1.1  # STALL.D / 2 + 1.1: standing spot in front of the counter
     out = {}
 
     def add(sid, zone, x, z, ry, region, rent):
@@ -70,7 +70,7 @@ def _stalls():
                                 ("V3", "san", 74.6, 59, -math.pi / 2),
                                 ("M1", "cho", 55, -17.5, 0), ("M2", "cho", 69, -17.5, 0)):
         add(sid, zone, x, z, ry, "binhminh", 70000)
-    # Đảo Hải Ngọc: isleToWorld(x, z) = (168 − x, −340 − z), Theke um 180° gedreht
+    # Đảo Hải Ngọc: isleToWorld(x, z) = (168 − x, −340 − z), counter rotated by 180°
     for sid, zone, x, z, face in (("HN_C1", "hn_ca", -98, -31, 1), ("HN_C2", "hn_ca", -104, -31, 1), ("HN_C3", "hn_ca", -110, -31, 1),
                                   ("HN_C4", "hn_ben", 9, -92, -1), ("HN_C5", "hn_ben", 15, -92, -1), ("HN_C6", "hn_ben", 21, -92, -1)):
         local = 0 if face > 0 else math.pi
@@ -82,11 +82,11 @@ def _stalls():
     return out
 
 
-STALLS = _stalls()   # z. B. C1: front (18, -53.6) · HN_C1: front (266, -311)
+STALLS = _stalls()   # e.g. C1: front (18, -53.6) · HN_C1: front (266, -311)
 
 
 def parse_prices(text):
-    """'ca_tuoi=28000,muc_tuoi=40k' -> [('ca_tuoi', 28000), ('muc_tuoi', 40000)] (Reihenfolge = Priorität)."""
+    """'ca_tuoi=28000,muc_tuoi=40k' -> [('ca_tuoi', 28000), ('muc_tuoi', 40000)] (order = priority)."""
     out = []
     for part in str(text or "").split(","):
         part = part.strip()
@@ -97,7 +97,7 @@ def parse_prices(text):
         mult = 1000 if price.endswith("k") else 1
         price = price[:-1] if price.endswith("k") else price
         if not sep or not item or not price.isdigit():
-            raise ValueError(f"Preis '{part}' unverständlich (Beispiel: ca_tuoi=28000,muc_tuoi=40k)")
+            raise ValueError(f"Cannot parse price '{part}' (example: ca_tuoi=28000,muc_tuoi=40k)")
         out.append((item, int(price) * mult))
     return out
 
@@ -107,14 +107,14 @@ def item_name(item):
 
 
 class Keeper:
-    """Betreut die eigene Sạp. tick() erledigt alles, was aus der Ferne geht; visit() läuft hin,
-    leert die Kasse und räumt Ware ein. service() entscheidet, ob ein Gang nötig ist."""
+    """Tends your own Sạp. tick() handles everything that works remotely; visit() walks there,
+    empties the till and stocks goods. service() decides whether a trip is needed."""
 
     def __init__(self, c, args, default=None):
         self.c, self.args = c, args
         want = getattr(args, "stall", None) or default
         self.want = (want or "").strip().upper() or None
-        if self.want in ("NONE", "OFF", "NEIN"):
+        if self.want in ("NONE", "OFF"):
             self.want = None
         self.prices = parse_prices(getattr(args, "stall_prices", DEFAULT_PRICES))
         self.kind = getattr(args, "stall_kind", "hai_san")
@@ -126,7 +126,7 @@ class Keeper:
         self.said = set()
         self.stats = {"stocked": {}, "till": 0, "renewals": 0}
 
-    # ---------- Hilfen ----------
+    # ---------- Helpers ----------
     @property
     def enabled(self):
         return bool(self.want) and not self.disabled
@@ -177,7 +177,7 @@ class Keeper:
             self.last_check = time.monotonic()
         return self.view
 
-    # ---------- Aus der Ferne ----------
+    # ---------- Remote ----------
     def tick(self, force=False):
         if not self.enabled:
             return
@@ -185,27 +185,27 @@ class Keeper:
             return
         sid = self.sid()
         if not sid:
-            self.say_once("none", "Sạp: Der Account hat keine Sạp gemietet (mit --stall C1 bzw. TT_STALL_<n> eine wählen).")
+            self.say_once("none", "Sạp: this account has not rented a Sạp (pick one with --stall C1 or TT_STALL_<n>).")
             self.disabled = True
             return
         if sid not in STALLS:
-            self.say_once("unknown", f"Sạp: unbekannte Sạp {sid} (gültig: {', '.join(STALLS)}).")
+            self.say_once("unknown", f"Sạp: unknown Sạp {sid} (valid: {', '.join(STALLS)}).")
             self.disabled = True
             return
-        self.say_once(("start", sid), f"Sạp {sid} ({REGION_NAMES[STALLS[sid]['region']]}) · Preise: "
+        self.say_once(("start", sid), f"Sạp {sid} ({REGION_NAMES[STALLS[sid]['region']]}) · prices: "
                       + ", ".join(f"{item_name(i)} {p:,}đ" for i, p in self.prices))
         v = self.refresh()
         if not v:
             return
         if v.get("empty"):
             if self.rent_ok:
-                self.say_once(("free", sid), f"Sạp {sid} ist frei – der Bot mietet sie, sobald er dort ist.")
+                self.say_once(("free", sid), f"Sạp {sid} is free – the bot rents it as soon as it gets there.")
             else:
-                self.say_once(("free", sid), f"Sạp {sid} ist nicht (mehr) gemietet. (ohne --no-stall-rent mietet der Bot sie)")
+                self.say_once(("free", sid), f"Sạp {sid} is not (or no longer) rented. (without --no-stall-rent the bot rents it)")
                 self.disabled = True
             return
         if not v.get("own"):
-            self.say_once(("foreign", sid), f"Sạp {sid} gehört {v.get('ownerName') or 'jemand anderem'} – Sạp-Betreuung aus.")
+            self.say_once(("foreign", sid), f"Sạp {sid} belongs to {v.get('ownerName') or 'someone else'} – Sạp tending off.")
             self.disabled = True
             return
 
@@ -216,14 +216,14 @@ class Keeper:
         rent = STALLS[sid]["rent"]
         if self.renew and lease.get("canRenew") and left is not None and left <= RENEW_AT * DAY:
             if not self._money_ok(rent):
-                self.say_once(("renew-money", v.get("until")), f"Sạp {sid}: zu wenig Geld zum Verlängern ({self.c.money():,}đ).")
+                self.say_once(("renew-money", v.get("until")), f"Sạp {sid}: not enough money to renew ({self.c.money():,}đ).")
             elif self._apply(self.c.act("stall:renew", stall=sid)):
                 self.stats["renewals"] += 1
                 nl = ((self.view or {}).get("lease") or {}).get("left")
-                self.c.log(f"Sạp {sid} verlängert ({rent:,}đ)" + (f" – läuft jetzt noch {nl / DAY:.1f} Spieltage." if nl else "."))
+                self.c.log(f"Sạp {sid} renewed ({rent:,}đ)" + (f" – now {nl / DAY:.1f} game days left." if nl else "."))
         if not (self.view or {}).get("open") and ((self.view or {}).get("lease") or {}).get("status") != "grace":
             if self._apply(self.c.act("stall:open", stall=sid, open=True)):
-                self.c.log(f"Sạp {sid} geöffnet.")
+                self.c.log(f"Sạp {sid} opened.")
         self.set_prices()
 
     def set_prices(self):
@@ -232,12 +232,12 @@ class Keeper:
             st = self.stock().get(item)
             if st is not None and st.get("price") != price:
                 if self._apply(self.c.act("stall:price", stall=sid, item=item, price=price)):
-                    self.c.log(f"Sạp {sid}: Preis {item_name(item)} -> {price:,}đ")
+                    self.c.log(f"Sạp {sid}: price {item_name(item)} -> {price:,}đ")
 
-    # ---------- Einräumen ----------
+    # ---------- Stocking ----------
     def fill_plan(self):
-        """Freie Plätze (bis CAPACITY) gleichmäßig auf die Waren verteilen, die im Inventar liegen.
-        Höchstens SLOTS Sorten gleichzeitig auf der Sạp."""
+        """Spread the free space (up to CAPACITY) evenly across the goods in the inventory.
+        At most SLOTS kinds at once on the Sạp."""
         free = CAPACITY - self.total()
         stock = self.stock()
         kind = (self.view or {}).get("kind") or self.kind
@@ -273,12 +273,12 @@ class Keeper:
         return empty_item or sum(plan.values()) >= 10 or self.total() == 0
 
     def visit(self):
-        """Zur Sạp laufen, ggf. mieten, Kasse leeren, auffüllen, Preise setzen. True, wenn dort angekommen."""
+        """Walk to the Sạp, rent it if needed, empty the till, restock, set prices. True if it got there."""
         sid, s = self.sid(), self.info()
         if not s or not self.reachable():
             return False
         if not self.at_stall():
-            self.c.log(f"Laufe zur Sạp {sid} ({s['front'][0]:.1f}, {s['front'][1]:.1f}) …")
+            self.c.log(f"Walking to Sạp {sid} ({s['front'][0]:.1f}, {s['front'][1]:.1f}) …")
             self.c.travel(*s["front"], WALK_SPEED, ANIM_WALK)
             if not self.at_stall(2.5):
                 return False
@@ -289,10 +289,10 @@ class Keeper:
             if not self.rent_ok:
                 return True
             if not self._money_ok(s["rent"]):
-                self.say_once(("rent-money", sid), f"Sạp {sid}: zu wenig Geld zum Mieten ({self.c.money():,}đ).")
+                self.say_once(("rent-money", sid), f"Sạp {sid}: not enough money to rent ({self.c.money():,}đ).")
                 return True
             if self._apply(self.c.act("stall:rent", stall=sid, kind=self.kind)):
-                self.c.log(f"Sạp {sid} gemietet ({s['rent']:,}đ, {self.kind}).")
+                self.c.log(f"Sạp {sid} rented ({s['rent']:,}đ, {self.kind}).")
             v = self.refresh() or v
             if not v.get("own"):
                 return True
@@ -301,23 +301,23 @@ class Keeper:
         till = int(v.get("till") or 0)
         if till > 0 and self._apply(self.c.act("stall:collect", stall=sid)):
             self.stats["till"] += till
-            self.c.log(f"Sạp {sid}: Kasse geleert +{till:,}đ (Geld jetzt {self.c.money():,}đ).")
+            self.c.log(f"Sạp {sid}: till emptied +{till:,}đ (money now {self.c.money():,}đ).")
         for item, qty in self.fill_plan().items():
             if self._apply(self.c.act("stall:stock", stall=sid, item=item, qty=qty)):
                 self.stats["stocked"][item] = self.stats["stocked"].get(item, 0) + qty
                 st = self.stock().get(item) or {}
-                self.c.log(f"Sạp {sid}: {qty}× {item_name(item)} eingeräumt (auf der Sạp {st.get('qty', '?')}, "
-                           f"im Inventar noch {self.c.inv(item)}) · insgesamt {self.total()}/{CAPACITY}")
+                self.c.log(f"Sạp {sid}: stocked {qty}× {item_name(item)} ({st.get('qty', '?')} on the Sạp, "
+                           f"{self.c.inv(item)} left in inventory) · total {self.total()}/{CAPACITY}")
         self.set_prices()
         if not self.view.get("open") and (self.view.get("lease") or {}).get("status") != "grace":
             self._apply(self.c.act("stall:open", stall=sid, open=True))
         if self.total() == 0 and not any(self.c.inv(i) for i, _ in self.wanted_items()):
-            self.say_once(("sold-out", self.stats["till"]), f"Sạp {sid}: alles verkauft, keine Ware mehr im Inventar.")
+            self.say_once(("sold-out", self.stats["till"]), f"Sạp {sid}: sold out, no goods left in the inventory.")
         return True
 
     def service(self, stay=False):
-        """Aus der Ferne pflegen; hingehen, wenn nötig (stay=True: immer an der Sạp stehen).
-        True, wenn der Bot dafür gelaufen ist (Aufrufer muss ggf. zurück)."""
+        """Maintain remotely; go there if needed (stay=True: always stand at the Sạp).
+        True if the bot walked for it (the caller may need to walk back)."""
         if not self.enabled:
             return False
         moved_from = (self.c.x, self.c.z)
@@ -328,8 +328,8 @@ class Keeper:
             s = self.info()
             here = region_of(self.c.x, self.c.z) if self.c.x is not None else "?"
             self.say_once(("far", self.sid(), here),
-                          f"Sạp {self.sid()} liegt in {REGION_NAMES[s['region']]}, der Account ist in {REGION_NAMES.get(here, here)}. "
-                          "Verlängern, Öffnen und Preise laufen aus der Ferne; Einräumen und Kasse leeren gehen nur vor Ort.")
+                          f"Sạp {self.sid()} is in {REGION_NAMES[s['region']]}, the account is in {REGION_NAMES.get(here, here)}. "
+                          "Renewing, opening and prices work remotely; stocking and emptying the till only work on site.")
             return False
         if (stay and not self.at_stall()) or self.needs_visit():
             self.visit()
@@ -338,12 +338,12 @@ class Keeper:
     def summary(self):
         if not self.want:
             return None
-        st = ", ".join(f"{n}× {item_name(i)}" for i, n in self.stats["stocked"].items()) or "nichts"
-        return (f"Sạp: eingeräumt {st} · Kasse geleert {self.stats['till']:,}đ · verlängert {self.stats['renewals']}×")
+        st = ", ".join(f"{n}× {item_name(i)}" for i, n in self.stats["stocked"].items()) or "nothing"
+        return (f"Sạp: stocked {st} · till emptied {self.stats['till']:,}đ · renewed {self.stats['renewals']}×")
 
 
 def run(c, args):
-    """Modus 'stall': nur die Sạp betreuen – an der Sạp stehen (mehr Kunden), auffüllen, Kasse leeren, verlängern."""
+    """Mode 'stall': only tend the Sạp – stand at the Sạp (more customers), restock, empty the till, renew."""
     k = Keeper(c, args, default="auto")
     for _ in range(20):
         if c.clock_now() is not None or not c.alive:
@@ -353,7 +353,7 @@ def run(c, args):
 
 
 def keep(c, k):
-    """Endlosschleife für die Sạp (auch Rückfall für cage, wenn der Lồng bè nicht erreichbar ist)."""
+    """Endless loop for the Sạp (also the fallback for cage when the Lồng bè is not reachable)."""
     last_ping = time.monotonic()
     try:
         while c.alive and k.enabled:
@@ -365,6 +365,6 @@ def keep(c, k):
                     c.send_pos(ANIM_IDLE)
                     last_ping = time.monotonic()
     except KeyboardInterrupt:
-        c.log("Abbruch durch Benutzer.")
+        c.log("Aborted by user.")
     c.log("=" * 50)
-    c.log(k.summary() or "Sạp: nichts zu tun.")
+    c.log(k.summary() or "Sạp: nothing to do.")

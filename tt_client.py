@@ -1,15 +1,15 @@
 """
-tt_client.py – gemeinsame Socket.IO-Verbindung zum Spielserver.
+tt_client.py – shared Socket.IO connection to the game server.
 
-Protokoll (aus dem Browser-Client ausgelesen, Stand Build 25c53cc730a7 / CLIENT_REV 2):
-  Verbindung : wss://<host>/socket.io/?EIO=4&transport=websocket, auth = {token, tab, rev}
-  Aktionen   : emit('act', {type, ...payload}, ack) -> {ok: true, ...} | {ok: false, error}
-  Bewegung   : emit('move', {x, z, ry, a, space})
-  Spielstand : 'init' (einmal, komplette Welt) und 'you' (eigener Spielstand bei jeder Änderung)
-               dazu Teil-Updates: 'energy' {e} und 'ls' (= you.lamson: Werkstätten, Lồng bè, Thửa đồi)
-  Spielzeit  : 'clock' {c, ...} bzw. init.clock – Spielminuten, 2 Spielminuten pro echter Sekunde
-  Korrektur  : 'pos' {x, z, space} – der Server setzt die Position (Teleport, Bootsstart, Anti-Cheat)
-  Sitzung    : 'kicked' – nur eine Sitzung pro Konto erlaubt
+Protocol (read from the browser client, as of build 25c53cc730a7 / CLIENT_REV 2):
+  Connection : wss://<host>/socket.io/?EIO=4&transport=websocket, auth = {token, tab, rev}
+  Actions    : emit('act', {type, ...payload}, ack) -> {ok: true, ...} | {ok: false, error}
+  Movement   : emit('move', {x, z, ry, a, space})
+  Game state : 'init' (once, the complete world) and 'you' (own game state on every change)
+               plus partial updates: 'energy' {e} and 'ls' (= you.lamson: workshops, Lồng bè, Thửa đồi)
+  Game time  : 'clock' {c, ...} or init.clock – game minutes, 2 game minutes per real second
+  Correction : 'pos' {x, z, space} – the server sets the position (teleport, boat launch, anti-cheat)
+  Session    : 'kicked' – only one session per account is allowed
 """
 import math
 import random
@@ -23,13 +23,13 @@ CLIENT_REV = 2
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
-# Animationscodes, wie der Browser sie im move-Paket schickt
+# Animation codes, as the browser sends them in the move packet
 ANIM_IDLE, ANIM_WALK, ANIM_BOAT = 0, 1, 7
-# /shared/world.js TIME.GAME_MIN_PER_SEC: 1 Spieltag = 12 echte Minuten
+# /shared/world.js TIME.GAME_MIN_PER_SEC: 1 game day = 12 real minutes
 GAME_MIN_PER_SEC = 2
 
-# Globaler Stopp für den Fleet-Modus: Strg+C im Hauptthread setzt das Event,
-# alle Account-Threads beenden sich dann über die alive-Prüfung.
+# Global stop for fleet mode: Ctrl+C in the main thread sets the event,
+# and all account threads then exit via the alive check.
 STOP = threading.Event()
 _print_lock = threading.Lock()
 
@@ -54,9 +54,9 @@ class GameClient:
         self.space = "town"
         self.kicked = None
         self.corrections = 0
-        self.last_error = None  # Grund der letzten abgelehnten Aktion (z. B. Wetter)
-        self._clock = None      # letzte Spielzeit vom Server (Spielminuten)
-        self._clock_at = 0.0    # time.monotonic() beim Empfang
+        self.last_error = None  # reason for the last rejected action (e.g. weather)
+        self._clock = None      # last game time from the server (game minutes)
+        self._clock_at = 0.0    # time.monotonic() when it was received
         self._ready = threading.Event()
         self._wire()
 
@@ -69,19 +69,19 @@ class GameClient:
 
         @sio.event
         def connect():
-            self.log("Verbunden mit", self.url)
+            self.log("Connected to", self.url)
 
         @sio.event
         def connect_error(err):
-            self.log("Verbindungsfehler:", err)
+            self.log("Connection error:", err)
 
         @sio.event
         def disconnect(*_):
-            self.log("Verbindung getrennt.")
+            self.log("Disconnected.")
 
         @sio.on("init")
         def on_init(data):
-            self.log(f"init erhalten (build {data.get('build')})")
+            self.log(f"init received (build {data.get('build')})")
             self._set_clock(data.get("clock"))
             self._set_you(data.get("you"))
 
@@ -101,7 +101,7 @@ class GameClient:
 
         @sio.on("ls")
         def on_ls(data):
-            # Teil-Update: Werkstätten / Lồng bè / Thửa đồi (der Browser ersetzt damit state.you.lamson)
+            # Partial update: workshops / Lồng bè / Thửa đồi (the browser replaces state.you.lamson with it)
             if self.you is not None and isinstance(data, dict):
                 self.you["lamson"] = data
 
@@ -110,12 +110,12 @@ class GameClient:
             self.corrections += 1
             self.x, self.z = data.get("x", self.x), data.get("z", self.z)
             self.space = data.get("space") or self.space
-            self.log(f"Server setzt Position -> ({self.x:.1f}, {self.z:.1f})")
+            self.log(f"Server sets position -> ({self.x:.1f}, {self.z:.1f})")
 
         @sio.on("kicked")
         def on_kicked(msg):
             self.kicked = msg
-            self.log("Vom Server gekickt:", msg)
+            self.log("Kicked by the server:", msg)
 
         if self.debug:
             @sio.on("*")
@@ -139,21 +139,21 @@ class GameClient:
             self._clock_at = time.monotonic()
 
     def clock_now(self):
-        """Aktuelle Spielzeit in Spielminuten (wie clockNow() im Browser). None, solange keine Zeit da ist."""
+        """Current game time in game minutes (like clockNow() in the browser). None until a time has arrived."""
         if self._clock is None:
             return None
         return self._clock + (time.monotonic() - self._clock_at) * GAME_MIN_PER_SEC
 
-    # ---------- Verbindung ----------
+    # ---------- Connection ----------
     def connect(self):
         auth = {"token": self.token, "tab": str(uuid.uuid4()), "rev": CLIENT_REV}
         headers = {"User-Agent": UA, "Origin": self.url}
         self.sio.connect(self.url, auth=auth, headers=headers, transports=["websocket"],
                          socketio_path="socket.io", wait_timeout=15)
         if not self._ready.wait(15):
-            raise RuntimeError("Kein Spielstand vom Server erhalten – Token ungültig oder abgelaufen?")
+            raise RuntimeError("No game state received from the server – token invalid or expired?")
         y = self.you
-        self.log(f"Eingeloggt als {y.get('name')} · Geld {y.get('money'):,} · Energie {y.get('energy')} · "
+        self.log(f"Logged in as {y.get('name')} · Money {y.get('money'):,} · Energy {y.get('energy')} · "
                  f"Position ({self.x:.1f}, {self.z:.1f})")
 
     def close(self):
@@ -164,19 +164,19 @@ class GameClient:
     def alive(self):
         return self.sio.connected and not self.kicked and not STOP.is_set()
 
-    # ---------- Aktionen ----------
+    # ---------- Actions ----------
     def act(self, type_, quiet=False, **payload):
-        """Wie net.js: emit('act') mit Ack. Gibt das Ergebnis-Dict oder None zurück."""
+        """Like net.js: emit('act') with ack. Returns the result dict or None."""
         try:
             res = self.sio.call("act", {**payload, "type": type_}, timeout=8)
         except socketio.exceptions.TimeoutError:
-            self.log(f"{type_}: keine Antwort (Timeout)")
+            self.log(f"{type_}: no response (timeout)")
             return None
         if not isinstance(res, dict) or res.get("ok") is not True:
             err = res.get("error") if isinstance(res, dict) else res
             self.last_error = err if isinstance(err, str) else None
             if not quiet:
-                self.log(f"{type_}: abgelehnt -> {err}")
+                self.log(f"{type_}: rejected -> {err}")
             return None
         self.last_error = None
         if self.debug:
@@ -189,8 +189,8 @@ class GameClient:
         self.sio.emit("move", {"x": self.x, "z": self.z, "ry": self.ry, "a": anim, "space": self.space})
 
     def travel(self, tx, tz, speed, anim, tick=0.1):
-        """Fährt/läuft in kleinen Schritten zum Ziel, so wie der Browser alle ~100 ms ein move schickt.
-        speed in m/s – unter dem Server-Limit halten, sonst setzt der Server per 'pos' zurück."""
+        """Drives/walks to the target in small steps, just like the browser sends a move every ~100 ms.
+        speed in m/s – keep it below the server limit, otherwise the server resets the position via 'pos'."""
         step = speed * tick
         while self.alive:
             dx, dz = tx - self.x, tz - self.z
@@ -206,7 +206,7 @@ class GameClient:
         self.send_pos(ANIM_IDLE if anim != ANIM_BOAT else ANIM_BOAT)
 
     def sleep(self, seconds, step=0.5):
-        """Wartet, bricht aber sofort ab, wenn die Verbindung weg ist oder Strg+C gedrückt wurde."""
+        """Waits, but returns immediately once the connection is gone or Ctrl+C was pressed."""
         end = time.monotonic() + max(0.0, seconds)
         while self.alive:
             left = end - time.monotonic()

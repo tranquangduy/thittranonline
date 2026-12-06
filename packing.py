@@ -1,20 +1,20 @@
 """
-packing.py – Fische zu Ware verpacken (Sơ chế đóng khay) und davon essen.
+packing.py – Pack fish into goods (Sơ chế đóng khay) and eat from them.
 
-Verpacken: act fish:pack {pack, qty} – geht überall (im Spiel: Túi đồ, Taste I).
-Rezepte aus /shared/farming.js FISH_PACKS (Kosten und Energie jeweils pro Stück):
+Packing: act fish:pack {pack, qty} – works anywhere (in-game: Túi đồ, key I).
+Recipes from /shared/farming.js FISH_PACKS (cost and energy are per unit):
   ca_tuoi          Đóng khay cá tươi             1 Cá thu / Cá lóc / Cá hồng, 2 Cá chép / Cá rô / Cá trích /
-                                                 Cá rô phi oder 3 Cá bống -> 1 Khay cá tươi     3.000đ, 2 Energie
-  muc_tuoi         Đóng khay mực ống             1 Mực -> 1 Mực ống tươi                         5.000đ, 2 Energie
+                                                 Cá rô phi or 3 Cá bống -> 1 Khay cá tươi       3,000đ, 2 energy
+  muc_tuoi         Đóng khay mực ống             1 Mực -> 1 Mực ống tươi                         5,000đ, 2 energy
   hai_san_cao_cap  Đóng thùng hải sản đại dương  1 Tôm hùm / Cá ngừ / Cá kiếm / Cá mú / Cua biển
-                                                 oder 2 Ghẹ -> 1 Hải sản đại dương              15.000đ, 5 Energie
-Die Fische kommen aus dem Fischkorb (you.fish), die Ware landet im Inventar (you.inv).
+                                                 or 2 Ghẹ -> 1 Hải sản đại dương                15,000đ, 5 energy
+The fish come from the fish basket (you.fish), the goods end up in the inventory (you.inv).
 
-Essen: act item:use {item} – Energie laut /shared/world.js ITEMS (Tabelle EDIBLE unten).
-Standard --food ca_tuoi,alles:
-  1. Khay cá tươi aus dem Inventar (+20; kostet beim Verpacken 2 Energie und 3.000đ)
-  2. keine Khay mehr -> aus passenden Fischen im Korb frische packen
-  3. auch das geht nicht -> alles andere Essbare im Inventar, das Günstigste (Marktwert pro Energie) zuerst
+Eating: act item:use {item} – energy as per /shared/world.js ITEMS (EDIBLE table below).
+Default --food ca_tuoi,any:
+  1. Khay cá tươi from the inventory (+20; packing it costs 2 energy and 3,000đ)
+  2. no Khay left -> pack fresh ones from matching fish in the basket
+  3. that is not possible either -> anything else edible in the inventory, cheapest (market value per energy) first
 """
 import math
 import time
@@ -34,11 +34,11 @@ FISH_PACKS = {
         "sources": (("ca_ngu", 1), ("tom_hum", 1), ("ca_kiem", 1), ("ca_mu", 1), ("cua_bien", 1), ("ghe", 2)),
     },
 }
-PACK_ORDER = ("ca_tuoi", "muc_tuoi", "hai_san_cao_cap")  # Khay cá tươi zuerst: das ist das Essen
+PACK_ORDER = ("ca_tuoi", "muc_tuoi", "hai_san_cao_cap")  # Khay cá tươi first: that is the food
 
-MAX_ENERGY = 100  # Năng lượng x/100; regeneriert beim Ausruhen RULES.ENERGY_REGEN_PER_HOUR = 2 pro Spielstunde
-# Alles Essbare aus /shared/world.js ITEMS (Build 25c53cc730a7): id -> (Energie, Marktwert, Name),
-# sortiert nach Marktwert pro Energie – in dieser Reihenfolge isst der Fallback "alles".
+MAX_ENERGY = 100  # Năng lượng x/100; regenerates while resting, RULES.ENERGY_REGEN_PER_HOUR = 2 per game hour
+# Everything edible from /shared/world.js ITEMS (build 25c53cc730a7): id -> (energy, market value, name),
+# sorted by market value per energy – the "any" fallback eats in this order.
 EDIBLE = {
     "banh_mi": (25, 15000, "Bánh mì thịt"),
     "com_tam": (45, 30000, "Cơm tấm"),
@@ -84,7 +84,7 @@ EDIBLE = {
     "bo_ham_dac_san": (55, 190000, "Bò hầm thảo mộc tươi (đặc sản)"),
 }
 FOOD_ENERGY = {k: v[0] for k, v in EDIBLE.items()}
-ANY_FOOD = ("alles", "any", "*")  # Platzhalter in --food: alles andere Essbare im Inventar
+ANY_FOOD = ("any", "*")  # placeholder in --food: anything else edible in the inventory
 
 
 def _split(value):
@@ -94,7 +94,7 @@ def _split(value):
 
 
 def parse_packs(value, default="none"):
-    """'all' / 'none' / 'ca_tuoi,muc_tuoi' -> Liste in fester Reihenfolge (Khay cá tươi zuerst)."""
+    """'all' / 'none' / 'ca_tuoi,muc_tuoi' -> list in fixed order (Khay cá tươi first)."""
     names = _split(default if value is None else value)
     if not names or names == ["none"]:
         return []
@@ -102,7 +102,7 @@ def parse_packs(value, default="none"):
         return list(PACK_ORDER)
     bad = [n for n in names if n not in FISH_PACKS]
     if bad:
-        raise ValueError(f"unbekanntes Verpackungsrezept {', '.join(bad)} (gültig: all, none, {', '.join(PACK_ORDER)})")
+        raise ValueError(f"unknown packing recipe {', '.join(bad)} (valid: all, none, {', '.join(PACK_ORDER)})")
     return [p for p in PACK_ORDER if p in names]
 
 
@@ -111,7 +111,7 @@ def foods(args):
 
 
 def menu(args):
-    """--food -> (bevorzugte Items in Reihenfolge, Fallback auf alles Essbare ja/nein)."""
+    """--food -> (preferred items in order, fall back to anything edible yes/no)."""
     names = foods(args)
     preferred = [n for n in names if n not in ANY_FOOD]
     return preferred, len(preferred) != len(names)
@@ -124,13 +124,13 @@ def food_name(item):
 def menu_text(args):
     preferred, anything = menu(args)
     keep = stall_goods(args) - set(preferred)
-    return ("/".join(food_name(f) for f in preferred) + (", danach alles Essbare im Inventar" if anything else "")
-            + (f" (außer Sạp-Ware {', '.join(food_name(i) for i in sorted(keep))})" if anything and keep else ""))
+    return ("/".join(food_name(f) for f in preferred) + (", then anything edible in the inventory" if anything else "")
+            + (f" (except stall goods {', '.join(food_name(i) for i in sorted(keep))})" if anything and keep else ""))
 
 
 def stall_goods(args):
-    """Waren, die für die Sạp bestimmt sind (--stall aktiv): die isst der Fallback 'alles' nicht."""
-    if not getattr(args, "stall", None) or str(args.stall).lower() in ("none", "off", "nein"):
+    """Goods meant for the Sạp (--stall active): the 'any' fallback does not eat these."""
+    if not getattr(args, "stall", None) or str(args.stall).lower() in ("none", "off"):
         return set()
     names = set()
     for part in str(getattr(args, "stall_prices", "") or "").split(","):
@@ -141,7 +141,7 @@ def stall_goods(args):
 
 
 def _fallback_food(c, skip):
-    """Günstigstes essbares Item im Inventar (Marktwert pro Energie), das nicht in `skip` steht."""
+    """Cheapest edible item in the inventory (market value per energy) that is not in `skip`."""
     inv = (c.you or {}).get("inv") or {}
     have = [i for i, q in inv.items() if i in EDIBLE and i not in skip and (q or 0) > 0]
     return min(have, key=lambda i: (EDIBLE[i][1] / EDIBLE[i][0], i), default=None)
@@ -152,7 +152,7 @@ def fish_bag(c):
 
 
 def packable(c, pack_id):
-    """Wie packableCount() im Browser: wie viele Stück die Fische im Korb hergeben."""
+    """Like packableCount() in the browser: how many units the fish in the basket yield."""
     bag = fish_bag(c)
     return sum(int(bag.get(fid) or 0) // need for fid, need in FISH_PACKS[pack_id]["sources"])
 
@@ -162,16 +162,16 @@ def _money_limit(c, args, spec):
 
 
 def pack(c, pack_id, qty):
-    """Verpackt qty Stück. Gibt die Zahl der neu im Inventar gelandeten Stück zurück (0 = abgelehnt)."""
+    """Packs qty units. Returns the number of units newly added to the inventory (0 = rejected)."""
     spec = FISH_PACKS[pack_id]
     before = c.inv(pack_id)
     if not c.act("fish:pack", pack=pack_id, qty=int(qty)):
         return 0
-    time.sleep(0.6)  # auf 'you' warten
+    time.sleep(0.6)  # wait for 'you'
     got = c.inv(pack_id) - before
     got = got if got > 0 else int(qty)
-    c.log(f"Verpackt: {got}× {spec['name']} ({spec['cost'] * got:,}đ, {spec['energy'] * got} Energie) · "
-          f"im Inventar {c.inv(pack_id)} · Energie {c.energy()}")
+    c.log(f"Packed: {got}× {spec['name']} ({spec['cost'] * got:,}đ, {spec['energy'] * got} energy) · "
+          f"in inventory {c.inv(pack_id)} · energy {c.energy()}")
     return got
 
 
@@ -179,14 +179,14 @@ def _eat(c, item):
     before = c.energy()
     if not c.act("item:use", item=item):
         return False
-    time.sleep(0.6)  # auf 'you' / 'energy' warten
+    time.sleep(0.6)  # wait for 'you' / 'energy'
     after = c.energy()
-    c.log(f"{food_name(item)} gegessen: Energie {before} -> {after} (noch {c.inv(item)} übrig)")
-    return after > before  # sonst Maximum erreicht oder Server zieht nicht nach
+    c.log(f"Ate {food_name(item)}: energy {before} -> {after} ({c.inv(item)} left)")
+    return after > before  # otherwise the maximum is reached or the server has not caught up
 
 
 def _pack_food(c, args, target):
-    """Keine Ware zum Essen mehr im Inventar: aus dem Fischkorb frische Khay cá tươi (o. ä.) nachpacken."""
+    """No food goods left in the inventory: pack fresh Khay cá tươi (or similar) from the fish basket."""
     for item in menu(args)[0]:
         spec = FISH_PACKS.get(item)
         if not spec:
@@ -204,10 +204,10 @@ def _pack_food(c, args, target):
 
 
 def ensure_energy(c, args, need):
-    """Isst bei zu wenig Energie, bis --refill-to erreicht ist (nie über 100).
-    Reihenfolge (Standard --food ca_tuoi,alles): Khay cá tươi aus dem Inventar -> frische Khay aus
-    Fischen im Korb packen -> alles andere Essbare im Inventar, das Günstigste zuerst.
-    True, wenn danach mindestens `need` Energie da ist."""
+    """Eats when energy is too low, until --refill-to is reached (never above 100).
+    Order (default --food ca_tuoi,any): Khay cá tươi from the inventory -> pack fresh Khay from
+    fish in the basket -> anything else edible in the inventory, cheapest first.
+    True if at least `need` energy is available afterwards."""
     if c.energy() >= need:
         return True
     if not getattr(args, "eat", True):
@@ -218,7 +218,7 @@ def ensure_energy(c, args, need):
     while c.alive and c.energy() < target:
         item = next((f for f in preferred if c.inv(f) > 0), None)
         if not item and can_pack:
-            # erst frische Khay aus dem eigenen Fang packen, bevor anderes Essen angebrochen wird
+            # first pack fresh Khay from our own catch before starting on other food
             pack_rounds += 1
             if pack_rounds <= 5 and _pack_food(c, args, target):
                 continue
@@ -227,11 +227,11 @@ def ensure_energy(c, args, need):
             item = _fallback_food(c, set(preferred) | stall_goods(args))
         if not item:
             if c.energy() < need and not getattr(c, "_hungry_logged", False):
-                c._hungry_logged = True  # nur einmal melden, bis wieder gegessen wurde
-                c.log(f"Nichts mehr zu essen im Inventar und keine passenden Fische im Korb (Essen: {menu_text(args)}).")
+                c._hungry_logged = True  # report only once, until something has been eaten again
+                c.log(f"Nothing left to eat in the inventory and no matching fish in the basket (food: {menu_text(args)}).")
             break
         if c.energy() >= need and c.energy() + FOOD_ENERGY.get(item, 0) > MAX_ENERGY:
-            break  # genug für jetzt, mehr würde über 100 verpuffen
+            break  # enough for now, more would be wasted above 100
         if not _eat(c, item):
             break
         c._hungry_logged = False
@@ -239,9 +239,9 @@ def ensure_energy(c, args, need):
 
 
 def pack_all(c, args, packs, reserve=0):
-    """Verpackt alle passenden Fische im Korb nach den Rezepten in `packs`.
-    Energie für das Verpacken kommt aus dem Essen (ensure_energy); `reserve` Energie bleibt übrig,
-    z. B. für die nächste Ausfahrt. Gibt {pack_id: Stück} zurück."""
+    """Packs all matching fish in the basket using the recipes in `packs`.
+    Energy for packing comes from food (ensure_energy); `reserve` energy is kept back,
+    e.g. for the next trip. Returns {pack_id: units}."""
     done = {}
     for pid in packs:
         spec = FISH_PACKS[pid]
@@ -251,14 +251,14 @@ def pack_all(c, args, packs, reserve=0):
                 break
             n = min(n, _money_limit(c, args, spec))
             if n <= 0:
-                c.log(f"Zu wenig Geld zum Verpacken ({spec['label']}, {spec['cost']:,}đ pro Stück).")
+                c.log(f"Not enough money to pack ({spec['label']}, {spec['cost']:,}đ per unit).")
                 return done
             fit = (c.energy() - reserve) // spec["energy"]
             if fit < 1:
                 if not ensure_energy(c, args, spec["energy"] + reserve) or \
                         (c.energy() - reserve) // spec["energy"] < 1:
-                    c.log(f"Zu wenig Energie zum Verpacken ({c.energy()}) – {packable(c, pid)}× "
-                          f"{spec['name']} bleiben im Korb.")
+                    c.log(f"Not enough energy to pack ({c.energy()}) – {packable(c, pid)}× "
+                          f"{spec['name']} stay in the basket.")
                     return done
                 continue
             got = pack(c, pid, min(n, fit))

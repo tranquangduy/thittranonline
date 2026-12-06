@@ -1,17 +1,17 @@
 """
-pier.py – Angeln mit der Angel am Bến câu cá (Steg).
+pier.py – rod fishing at Bến câu cá (the pier).
 
-Ablauf pro Wurf:
+Flow per cast:
   act fish:cast {spot} -> {biteIn, window, bait}
-  warten biteIn (+ hook_offset)
+  wait biteIn (+ hook_offset)
   act fish:hook        -> {fish, name?, price?}
 
-Konstanten aus /shared/world.js (FISHING):
-  BAIT_PRICE 2000 · BAIT_PACK 10 · ENERGY 3 pro Wurf
+Constants from /shared/world.js (FISHING):
+  BAIT_PRICE 2000 · BAIT_PACK 10 · ENERGY 3 per cast
   BITE_MIN 3000 · BITE_MAX 9000 · HOOK_WINDOW 1400 · LATENCY 600
-NPC Chú Hải (Köder kaufen / Fische verkaufen): x -46.5, z -72
-Essen: Standard Khay cá tươi; fehlt sie, packt der Bot sie aus dem eigenen Fang (packing.py).
-Mit --pack werden am Ende Fische verpackt (vor --sell, das den Rest verkauft).
+NPC Chú Hải (buy bait / sell fish): x -46.5, z -72
+Food: Khay cá tươi by default; if there is none, the bot packs it from its own catch (packing.py).
+With --pack, fish are packed at the end (before --sell, which sells the rest).
 """
 import math
 import random
@@ -22,7 +22,7 @@ import stall
 from tt_client import ANIM_WALK
 
 SPOTS = [(-64.0, -73.4), (-60.5, -73.4), (-57.0, -73.4), (-53.5, -73.4)]
-CHU_HAI = (-46.5, -70.5)  # kurz vor dem NPC
+CHU_HAI = (-46.5, -70.5)  # just in front of the NPC
 ENERGY_PER_CAST = 3
 WALK_SPEED = 4.0
 
@@ -33,30 +33,30 @@ def run(c, args):
 
     def goto(x, z):
         if math.hypot(x - c.x, z - c.z) > 0.5:
-            c.log(f"Laufe nach ({x:.1f}, {z:.1f}) …")
+            c.log(f"Walking to ({x:.1f}, {z:.1f}) …")
             c.travel(x, z, WALK_SPEED, ANIM_WALK)
 
     sx, sz = SPOTS[args.spot]
-    keeper = stall.Keeper(c, args)  # Sạp chợ nebenbei (--stall / TT_STALL_<n>)
+    keeper = stall.Keeper(c, args)  # Sạp chợ on the side (--stall / TT_STALL_<n>)
     if args.buy_bait and bait() <= 0:
         goto(*CHU_HAI)
         c.act("fish:bait", packs=args.bait_packs)
     goto(sx, sz)
-    c.log(f"Am Angelplatz {args.spot}. Köder: {bait()}, Energie: {c.energy()}")
+    c.log(f"At fishing spot {args.spot}. Bait: {bait()}, energy: {c.energy()}")
 
     try:
         while c.alive:
             if args.max_casts and stats["casts"] >= args.max_casts:
-                c.log("Maximale Anzahl Würfe erreicht.")
+                c.log("Maximum number of casts reached.")
                 break
             if not packing.ensure_energy(c, args, ENERGY_PER_CAST + args.min_energy):
-                c.log(f"Energie zu niedrig ({c.energy()}). Stopp.")
+                c.log(f"Energy too low ({c.energy()}). Stopping.")
                 break
-            if keeper.service():   # Sạp verlängern / auffüllen; ist der Bot hingelaufen, zurück zum Platz
+            if keeper.service():   # renew / restock the Sạp; if the bot walked over there, go back to the spot
                 goto(sx, sz)
             if bait() <= 0:
                 if not args.buy_bait:
-                    c.log("Keine Köder mehr. Stopp. (--buy-bait zum Nachkaufen)")
+                    c.log("Out of bait. Stopping. (use --buy-bait to buy more)")
                     break
                 goto(*CHU_HAI)
                 if not c.act("fish:bait", packs=args.bait_packs):
@@ -69,7 +69,7 @@ def run(c, args):
             if not r:
                 stats["errors"] += 1
                 if stats["errors"] >= 5:
-                    c.log("Zu viele Fehler hintereinander. Stopp.")
+                    c.log("Too many errors in a row. Stopping.")
                     break
                 time.sleep(2)
                 continue
@@ -77,8 +77,8 @@ def run(c, args):
             stats["casts"] += 1
             bite, window = r.get("biteIn", 0), r.get("window", 1400)
             wait = max(0, bite + args.hook_offset) / 1000
-            c.log(f"Wurf #{stats['casts']}: Biss in {bite} ms, Fenster {window} ms, "
-                  f"anschlagen nach {wait:.2f} s (Köder übrig: {r.get('bait')})")
+            c.log(f"Cast #{stats['casts']}: bite in {bite} ms, window {window} ms, "
+                  f"hooking after {wait:.2f} s (bait left: {r.get('bait')})")
             time.sleep(wait)
 
             h = c.act("fish:hook")
@@ -87,29 +87,29 @@ def run(c, args):
                 stats["caught"] += 1
                 stats["value"] += price
                 stats["fish"][name] = stats["fish"].get(name, 0) + 1
-                c.log(f"  -> gefangen: {name}" + (f" (~{price:,} đ)" if price else ""))
+                c.log(f"  -> caught: {name}" + (f" (~{price:,} đ)" if price else ""))
             else:
                 stats["missed"] += 1
-                c.log("  -> nichts gefangen")
+                c.log("  -> nothing caught")
             time.sleep(args.pause + random.uniform(0, args.jitter))
     except KeyboardInterrupt:
-        c.log("Abbruch durch Benutzer.")
+        c.log("Aborted by user.")
         c.act("fish:cancel", quiet=True)
 
     packs = packing.parse_packs(args.pack, default="none")
     if packs and c.alive:
         packing.pack_all(c, args, packs, args.min_energy)
     if c.alive:
-        keeper.service()  # frisch verpackte Ware gleich einräumen
+        keeper.service()  # stock the freshly packed goods right away
     if args.sell and c.alive:
         goto(*CHU_HAI)
         c.act("fish:sell")
 
     c.log("=" * 50)
-    c.log(f"Würfe: {stats['casts']}  Fänge: {stats['caught']}  Verpasst: {stats['missed']}  "
-          f"Positionskorrekturen vom Server: {c.corrections}")
+    c.log(f"Casts: {stats['casts']}  Catches: {stats['caught']}  Missed: {stats['missed']}  "
+          f"Position corrections from server: {c.corrections}")
     if stats["value"]:
-        c.log(f"Geschätzter Wert: {stats['value']:,} đ")
+        c.log(f"Estimated value: {stats['value']:,} đ")
     for name, n in sorted(stats["fish"].items(), key=lambda x: -x[1]):
         c.log(f"  {name}: {n}")
     if keeper.summary():
