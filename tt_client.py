@@ -222,25 +222,3 @@ class GameClient:
 
     def inv(self, item):
         return int(((self.you or {}).get("inv") or {}).get(item) or 0)
-
-    def ensure_energy(self, need, food="banh_mi", refill_to=90, enabled=True):
-        """Isst bei zu wenig Energie aus dem Inventar (act item:use), bis refill_to erreicht ist.
-        Bánh mì thịt (banh_mi) = +25 Energie, laut /shared/world.js ITEMS.
-        Gibt True zurück, wenn danach mindestens `need` Energie da ist."""
-        if self.energy() >= need:
-            return True
-        if not enabled:
-            return False
-        while self.alive and self.energy() < max(need, refill_to):
-            if self.inv(food) <= 0:
-                self.log(f"Kein {food} mehr im Inventar.")
-                break
-            before = self.energy()
-            if not self.act("item:use", item=food):
-                break
-            time.sleep(0.6)  # auf 'you' warten
-            after = self.energy()
-            self.log(f"{food} gegessen: Energie {before} -> {after} (noch {self.inv(food)} übrig)")
-            if after <= before:  # Maximum erreicht oder Server zieht nicht nach
-                break
-        return self.energy() >= need

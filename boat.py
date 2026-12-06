@@ -10,6 +10,8 @@ Ablauf:
   5. Wiederholen, bis Laderaum voll (SEA.HOLD = 20) oder Energie leer (3 pro Netz)
   6. Zurück zum Anleger (≤ DOCK_REACH 12 m) -> act boat:end {keep?}
      Die Fangflotte kauft zu 65 % des Marktpreises; mit keep=true bleiben bis zu 50 % im Korb.
+  7. Fische im Korb verpacken (packing.py, act fish:pack): Đóng khay cá tươi, Đóng khay mực ống,
+     Đóng thùng hải sản đại dương. Gegessen wird Khay cá tươi (Standard --food ca_tuoi).
 
 Fanggründe aus /shared/sea.js (FISHING_GROUNDS):
   ganbo    Bãi cá gần bờ             x  22, z -112, r 12, 2–3 Fische/Netz
@@ -21,6 +23,8 @@ Bei Wetter 'drizzle' (raue See) lässt der Server keine Ausfahrt zu.
 import random
 import time
 
+import packing
+import stall
 from tt_client import ANIM_BOAT, ANIM_WALK
 
 BAC_LAM = (61.0, -71.0)          # kurz vor dem NPC
@@ -59,9 +63,8 @@ def start_boat(c, args):
                 time.sleep(0.5)
                 waited += 0.5
             # Vor dem nächsten Versuch ggf. nachessen (isst nur, wenn nötig).
-            if not c.ensure_energy(START_ENERGY + NET_ENERGY + args.min_energy,
-                                   args.food, args.refill_to, args.eat):
-                c.log(f"Keine Energie/Bánh mì mehr ({c.energy()}). Stopp.")
+            if not packing.ensure_energy(c, args, START_ENERGY + NET_ENERGY + args.min_energy):
+                c.log(f"Keine Energie und nichts mehr zu essen ({c.energy()}). Stopp.")
                 return False
             continue
         c.log("Bootsstart abgelehnt (nicht wetterbedingt) – Abbruch.")
@@ -74,13 +77,30 @@ def run(c, args):
     speed = min(args.boat_speed, 10.0)
     trips = 0
     total = {"nets": 0, "fish": 0, "failed": 0}
+    packs = packing.parse_packs(args.pack, default="all")
+    packed = {}
+    reserve = START_ENERGY + NET_ENERGY + args.min_energy  # nach dem Verpacken bleibt Energie für die nächste Ausfahrt
+
+    keeper = stall.Keeper(c, args)  # Sạp chợ nebenbei (--stall / TT_STALL_<n>)
+
+    def pack_basket():
+        if packs and c.alive:
+            for pid, n in packing.pack_all(c, args, packs, reserve).items():
+                packed[pid] = packed.get(pid, 0) + n
+        # zwischen zwei Ausfahrten: Sạp verlängern / auffüllen / Kasse leeren (nur wenn nötig hinlaufen)
+        if c.alive:
+            keeper.service()
+
+    c.log("Verpacken nach jeder Ausfahrt: " + (", ".join(packing.FISH_PACKS[p]["label"] for p in packs) or "aus")
+          + " · Essen: " + packing.menu_text(args))
 
     try:
+        if not boat_state(c):
+            pack_basket()  # was noch von früher im Korb liegt
         while c.alive and (not args.trips or trips < args.trips):
             # ---- 1. Boot holen ----
             if not boat_state(c):
-                if not c.ensure_energy(START_ENERGY + NET_ENERGY + args.min_energy,
-                                       args.food, args.refill_to, args.eat):
+                if not packing.ensure_energy(c, args, START_ENERGY + NET_ENERGY + args.min_energy):
                     c.log(f"Zu wenig Energie für eine Ausfahrt ({c.energy()}). Stopp.")
                     break
                 c.log("Laufe zu Bác Lâm …")
@@ -107,7 +127,7 @@ def run(c, args):
                     c.log(f"Laderaum voll ({count}).")
                     break
                 # Auf dem Boot essen; lehnt der Server das ab, fährt der Bot zurück.
-                if not c.ensure_energy(NET_ENERGY + args.min_energy, args.food, args.refill_to, args.eat):
+                if not packing.ensure_energy(c, args, NET_ENERGY + args.min_energy):
                     c.log(f"Energie zu niedrig ({c.energy()}), fahre zurück.")
                     break
                 r = c.act("boat:cast")
@@ -146,9 +166,16 @@ def run(c, args):
                 c.log("Anlegen fehlgeschlagen – Abbruch.")
                 break
             time.sleep(1.0)
+
+            # ---- 7. Fische im Korb verpacken ----
+            pack_basket()
     except KeyboardInterrupt:
         c.log("Abbruch durch Benutzer. Das Boot bleibt draußen – beim nächsten Start fährt der Bot erst zurück.")
 
     c.log("=" * 50)
     c.log(f"Ausfahrten: {trips}  Netze: {total['nets']}  Fische: {total['fish']}  "
           f"abgelehnte Netze: {total['failed']}  Positionskorrekturen: {c.corrections}")
+    if packed:
+        c.log("Verpackt: " + ", ".join(f"{n}× {packing.FISH_PACKS[p]['name']}" for p, n in packed.items()))
+    if keeper.summary():
+        c.log(keeper.summary())

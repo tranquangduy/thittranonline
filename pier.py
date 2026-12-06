@@ -10,11 +10,15 @@ Konstanten aus /shared/world.js (FISHING):
   BAIT_PRICE 2000 · BAIT_PACK 10 · ENERGY 3 pro Wurf
   BITE_MIN 3000 · BITE_MAX 9000 · HOOK_WINDOW 1400 · LATENCY 600
 NPC Chú Hải (Köder kaufen / Fische verkaufen): x -46.5, z -72
+Essen: Standard Khay cá tươi; fehlt sie, packt der Bot sie aus dem eigenen Fang (packing.py).
+Mit --pack werden am Ende Fische verpackt (vor --sell, das den Rest verkauft).
 """
 import math
 import random
 import time
 
+import packing
+import stall
 from tt_client import ANIM_WALK
 
 SPOTS = [(-64.0, -73.4), (-60.5, -73.4), (-57.0, -73.4), (-53.5, -73.4)]
@@ -33,6 +37,7 @@ def run(c, args):
             c.travel(x, z, WALK_SPEED, ANIM_WALK)
 
     sx, sz = SPOTS[args.spot]
+    keeper = stall.Keeper(c, args)  # Sạp chợ nebenbei (--stall / TT_STALL_<n>)
     if args.buy_bait and bait() <= 0:
         goto(*CHU_HAI)
         c.act("fish:bait", packs=args.bait_packs)
@@ -44,9 +49,11 @@ def run(c, args):
             if args.max_casts and stats["casts"] >= args.max_casts:
                 c.log("Maximale Anzahl Würfe erreicht.")
                 break
-            if not c.ensure_energy(ENERGY_PER_CAST + args.min_energy, args.food, args.refill_to, args.eat):
+            if not packing.ensure_energy(c, args, ENERGY_PER_CAST + args.min_energy):
                 c.log(f"Energie zu niedrig ({c.energy()}). Stopp.")
                 break
+            if keeper.service():   # Sạp verlängern / auffüllen; ist der Bot hingelaufen, zurück zum Platz
+                goto(sx, sz)
             if bait() <= 0:
                 if not args.buy_bait:
                     c.log("Keine Köder mehr. Stopp. (--buy-bait zum Nachkaufen)")
@@ -89,6 +96,11 @@ def run(c, args):
         c.log("Abbruch durch Benutzer.")
         c.act("fish:cancel", quiet=True)
 
+    packs = packing.parse_packs(args.pack, default="none")
+    if packs and c.alive:
+        packing.pack_all(c, args, packs, args.min_energy)
+    if c.alive:
+        keeper.service()  # frisch verpackte Ware gleich einräumen
     if args.sell and c.alive:
         goto(*CHU_HAI)
         c.act("fish:sell")
@@ -100,3 +112,5 @@ def run(c, args):
         c.log(f"Geschätzter Wert: {stats['value']:,} đ")
     for name, n in sorted(stats["fish"].items(), key=lambda x: -x[1]):
         c.log(f"  {name}: {n}")
+    if keeper.summary():
+        c.log(keeper.summary())

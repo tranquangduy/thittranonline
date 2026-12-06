@@ -4,8 +4,10 @@ bot.py – Pentest-/Automatisierungs-Client für Thị Trấn Bình Minh.
 
 Ein Account:
   python bot.py pier  [Optionen]     Angeln am Steg
-  python bot.py boat  [Optionen]     Mit dem Boot rausfahren und Netze auswerfen
+  python bot.py boat  [Optionen]     Mit dem Boot rausfahren, Netze auswerfen, behaltene Fische verpacken
   python bot.py cage  [Optionen]     Lồng bè (Đảo Hải Ngọc): Tôm hùm einsetzen, ernten, Miete verlängern
+  python bot.py stall [Optionen]     Nur die eigene Sạp chợ betreuen: auffüllen, Preise, Kasse, verlängern
+  Jeder Modus kann mit --stall <ID> nebenbei die Sạp betreuen.
 
 Mehrere Accounts (parallel, je ein Thread):
   python bot.py fleet boat --ground xakhoi --keep --trips 0
@@ -23,7 +25,9 @@ import time
 
 import boat
 import cage
+import packing
 import pier
+import stall
 from tt_client import STOP, GameClient, log
 
 
@@ -37,6 +41,23 @@ def load_dotenv(path=".env"):
             os.environ.setdefault(k.strip(), v.strip().strip('"\''))
 
 
+def pack_arg(value):
+    """--pack schon beim Einlesen prüfen (sonst würde run_one den Fehler als Verbindungsabbruch behandeln)."""
+    try:
+        packing.parse_packs(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
+
+
+def prices_arg(value):
+    try:
+        stall.parse_prices(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
+
+
 def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--url", default=os.environ.get("TT_URL", "https://thitranonline.com"))
@@ -47,9 +68,27 @@ def build_parser():
     common.add_argument("--debug", action="store_true", help="alle Server-Events ausgeben")
     common.add_argument("--no-eat", dest="eat", action="store_false",
                         help="bei wenig Energie NICHT automatisch essen")
-    common.add_argument("--food", default="banh_mi",
-                        help="Item-ID zum Essen (Standard banh_mi = Bánh mì thịt, +25 Energie)")
+    common.add_argument("--food", default="ca_tuoi,alles",
+                        help="Was gegessen wird, mehrere mit Komma in Reihenfolge. Standard ca_tuoi,alles: "
+                             "Khay cá tươi (+20; fehlt sie, wird sie aus Fischen im Korb verpackt), danach "
+                             "alles andere Essbare im Inventar, das Günstigste zuerst. Nur Khay: --food ca_tuoi")
     common.add_argument("--refill-to", type=int, default=90, help="so lange essen, bis diese Energie erreicht ist")
+    common.add_argument("--pack", default=None, type=pack_arg,
+                        help="Fische im Korb verpacken: all, none oder Komma-Liste aus ca_tuoi (Đóng khay cá tươi), "
+                             "muc_tuoi (Đóng khay mực ống), hai_san_cao_cap (Đóng thùng hải sản đại dương). "
+                             "Standard: boat = all, pier/cage = none")
+    common.add_argument("--min-money", type=int, default=0, help="Geld-Reserve, die nicht ausgegeben wird")
+    common.add_argument("--stall", default=None,
+                        help="Sạp chợ nebenbei betreuen: ID (z. B. C1, HN_C1) oder auto (= die eigene). "
+                             "Standard: aus (im Modus stall: auto)")
+    common.add_argument("--stall-prices", default=stall.DEFAULT_PRICES, type=prices_arg,
+                        help="Waren und Preise für die Sạp, Reihenfolge = Priorität (Standard %(default)s; 40k geht auch)")
+    common.add_argument("--stall-kind", default="hai_san", choices=list(stall.KINDS),
+                        help="Art der Sạp, falls der Bot sie neu mieten muss (Standard hai_san)")
+    common.add_argument("--no-stall-renew", dest="stall_renew", action="store_false",
+                        help="Sạp nicht automatisch verlängern")
+    common.add_argument("--no-stall-rent", dest="stall_rent", action="store_false",
+                        help="Sạp nicht neu mieten, wenn sie frei ist")
     common.add_argument("--max-reconnect", type=int, default=0,
                         help="max. Neuverbindungen nach Abbruch (0 = unbegrenzt)")
 
@@ -87,11 +126,11 @@ def build_parser():
     sc.add_argument("--no-renew", dest="renew", action="store_false", help="Miete nicht automatisch verlängern")
     sc.add_argument("--no-rent", dest="rent", action="store_false",
                     help="den Platz NICHT neu mieten, wenn er frei ist (z. B. nach verpasster Verlängerung)")
-    sc.add_argument("--min-money", type=int, default=0, help="Geld-Reserve, die nicht ausgegeben wird")
+    sub.add_parser("stall", parents=[common], help="Nur die Sạp chợ betreuen (an der Sạp stehen, auffüllen, verlängern)")
     return p
 
 
-MODES = {"pier": pier, "boat": boat, "cage": cage}
+MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall}
 
 
 def run_one(args):
@@ -151,6 +190,11 @@ def collect_accounts(default_mode, default_args):
             # Die Standard-Optionen der Befehlszeile passen nur zum Standard-Modus
             # (z. B. --ground gibt es bei cage nicht) – sonst ohne Optionen starten.
             args = default_args if mode == default_mode else ""
+        # Sạp chợ pro Account: TT_STALL_<n>=C1, TT_STALL_PRICES_<n>=ca_tuoi=28000,…
+        if os.environ.get(f"TT_STALL_{n}"):
+            args += " --stall " + shlex.quote(os.environ[f"TT_STALL_{n}"])
+        if os.environ.get(f"TT_STALL_PRICES_{n}"):
+            args += " --stall-prices " + shlex.quote(os.environ[f"TT_STALL_PRICES_{n}"])
         accounts.append({
             "token": token,
             "label": os.environ.get(f"TT_LABEL_{n}", f"acc{n}"),
@@ -204,7 +248,7 @@ def main():
     if argv and argv[0] == "fleet":
         rest = argv[1:]
         if not rest or rest[0] not in MODES:
-            sys.exit("Nutzung: bot.py fleet <boat|pier|cage> [Standard-Optionen]")
+            sys.exit("Nutzung: bot.py fleet <boat|pier|cage|stall> [Standard-Optionen]")
         default_mode = rest[0]
         default_args = " ".join(shlex.quote(x) for x in rest[1:])
         accounts = collect_accounts(default_mode, default_args)

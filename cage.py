@@ -1,12 +1,15 @@
 """
 cage.py – Lồng bè auf Đảo Hải Ngọc (Khu nuôi lồng bè, Cô Tư): Giống thả, ernten, nachsetzen, Miete verlängern.
 
-Ablauf (Endlosschleife, bis Strg+C, Geld oder Energie fehlen):
+Ablauf (Endlosschleife, bis Strg+C oder Geld fehlt; ohne Energie/Essen wartet der Bot und verlängert weiter):
   1. An den eigenen Lồng bè laufen (Stehplatz "front", Reichweite CAGE_TERMS.REACH = 3 m)
   2. Leer             -> act ls:shop:process {shop, kind: 'longbe', recipe, qty}   (z. B. 4 Lứa Tôm hùm = 360.000đ)
   3. Fertig           -> act ls:shop:collect {shop}   (Tôm hùm / Cua landen im Fischkorb, Ngọc trai in mats, Rong nho im Inventar)
   4. Miete läuft aus  -> act ls:shop:renew {shop}     (90.000đ für +7 Spieltage, erst in den letzten 2 Spieltagen erlaubt)
   5. Platz frei       -> act ls:shop:rent {shop}      (nur den mit --cage gewählten Platz, außer --no-rent)
+  Essen: Standard Khay cá tươi (--food ca_tuoi), packt fehlende aus passenden Fischen im Korb.
+  Optional --pack hai_san_cao_cap: geerntete Tôm hùm gleich zu Hải sản đại dương verpacken
+  (15.000đ + 5 Energie pro Thùng).
 
 Daten aus /shared/townlife.js (CAGE_TERMS, CAGES, CAGE_MACHINE) und /shared/world-map.js (islePoint):
   RENT 90.000đ · TERM_DAYS 7 · RENEW_DAYS 2 · GRACE_DAYS 1 · REACH 3.0 · max. 4 Lứa pro Mẻ
@@ -20,6 +23,8 @@ import math
 import random
 import time
 
+import packing
+import stall
 from tt_client import ANIM_IDLE, ANIM_WALK, GAME_MIN_PER_SEC
 
 RENT = 90000
@@ -125,6 +130,21 @@ def run(c, args):
     last_renew_try = 0.0
     last_ping = time.monotonic()
     wait_key = None  # damit "Warte …" / "abgelaufen" nur einmal pro Zustand geloggt wird
+    packs = packing.parse_packs(args.pack, default="none")
+    packed = {}
+    keeper = stall.Keeper(c, args)  # Sạp chợ nebenbei (--stall / TT_STALL_<n>)
+
+    def idle(seconds):
+        """In Häppchen warten, damit 'ls'-Updates und Strg+C greifen; ab und zu Position melden.
+        Mit Sạp: in der Wartezeit an der Sạp stehen (mehr Kunden), auffüllen, Kasse leeren."""
+        nonlocal last_ping
+        end = time.monotonic() + seconds  # der Weg zur Sạp zählt zur Wartezeit
+        keeper.service(stay=True)
+        while c.alive and time.monotonic() < end:
+            c.sleep(min(5.0, end - time.monotonic()))
+            if time.monotonic() - last_ping > 45:
+                c.send_pos(ANIM_IDLE)
+                last_ping = time.monotonic()
 
     # Spielzeit abwarten (kommt mit init bzw. 'clock')
     for _ in range(20):
@@ -144,8 +164,13 @@ def run(c, args):
         return
     c.log(f"Lồng bè {cid} · Rezept '{args.recipe}' ({rec['name']}) · {args.qty} Lứa pro Mẻ · "
           f"verlängern {renew_at:g} Spieltage vor Ablauf" + ("" if args.renew else " (aus)"))
+    c.log("Essen: " + packing.menu_text(args) + " · Verpacken nach der Ernte: "
+          + (", ".join(packing.FISH_PACKS[p]["label"] for p in packs) or "aus"))
 
     if not goto_cage(c, cid):
+        if keeper.enabled and c.alive:
+            c.log("Lồng bè nicht erreichbar – der Bot betreut nur die Sạp.")
+            stall.keep(c, keeper)
         return
 
     try:
@@ -206,6 +231,11 @@ def run(c, args):
                     got = got if got > 0 else (job.get("out") or 0)
                     stats["collected"] += got
                     c.log(f"Geerntet: +{got} {out_rec['name']} (jetzt {have_of(c, out_rec['bag'], out_rec['item'])}).")
+                    if packs:
+                        # Energie für die nächste Mẻ übrig lassen
+                        reserve = rec["energy"] * max(1, min(MAX_QTY, args.qty)) + args.min_energy
+                        for pid, n in packing.pack_all(c, args, packs, reserve).items():
+                            packed[pid] = packed.get(pid, 0) + n
                 else:
                     c.sleep(5)
                 continue
@@ -224,18 +254,24 @@ def run(c, args):
                     if wait_key != ("expired", until):
                         wait_key = ("expired", until)
                         c.log(f"Miete abgelaufen – Gnadenfrist noch {fmt_left(until + GRACE_DAYS * DAY - now)}.")
-                    c.sleep(20)
+                    idle(20)
                     continue
                 qty = plan_qty(c, args, rec)
                 if qty < 1:
                     c.log(f"Zu wenig Geld/Material für 1 Lứa {rec['name']} (Geld {c.money():,}đ). Stopp.")
                     break
                 need = rec["energy"] * qty + args.min_energy
-                if not c.ensure_energy(need, args.food, args.refill_to, args.eat):
+                if not packing.ensure_energy(c, args, need):
                     qty = min(qty, max(0, (c.energy() - args.min_energy) // rec["energy"]))
                     if qty < 1:
-                        c.log(f"Energie zu niedrig ({c.energy()}) und nichts mehr zu essen. Stopp.")
-                        break
+                        # Nicht aufhören: sonst läuft die Miete ab. Energie regeneriert (2 pro Spielstunde
+                        # beim Ausruhen), oder es landen neue Khay cá tươi / Fische im Inventar.
+                        if wait_key != ("energy", until):
+                            wait_key = ("energy", until)
+                            c.log(f"Energie zu niedrig ({c.energy()}) und nichts zu essen – warte auf Regeneration "
+                                  "oder neues Essen im Inventar (Miete wird weiter verlängert).")
+                        idle(60)
+                        continue
                 if not goto_cage(c, cid):
                     break
                 r = c.act("ls:shop:process", shop=cid, kind="longbe", recipe=args.recipe, qty=qty)
@@ -261,13 +297,7 @@ def run(c, args):
                 wait_key = (job.get("readyAt"), until)
                 c.log(f"Warte {secs / 60:.1f} min (Mẻ fertig in {fmt_left((job.get('readyAt') or now) - now)}, "
                       f"Miete noch {fmt_left(left)}).")
-            # in Häppchen warten, damit 'ls'-Updates und Strg+C greifen; ab und zu Position melden
-            end = time.monotonic() + max(1.0, min(secs + 1.0, 60.0))
-            while c.alive and time.monotonic() < end:
-                c.sleep(min(5.0, end - time.monotonic()))
-                if time.monotonic() - last_ping > 45:
-                    c.send_pos(ANIM_IDLE)
-                    last_ping = time.monotonic()
+            idle(max(1.0, min(secs + 1.0, 60.0)))
             time.sleep(random.uniform(0, args.jitter))
     except KeyboardInterrupt:
         c.log("Abbruch durch Benutzer. Die laufende Mẻ läuft im Spiel weiter.")
@@ -275,3 +305,7 @@ def run(c, args):
     c.log("=" * 50)
     c.log(f"Mẻ eingesetzt: {stats['batches']}  geerntet: {stats['collected']}  "
           f"verlängert: {stats['renewals']}×  ausgegeben: {stats['spent']:,}đ  Positionskorrekturen: {c.corrections}")
+    if packed:
+        c.log("Verpackt: " + ", ".join(f"{n}× {packing.FISH_PACKS[p]['name']}" for p, n in packed.items()))
+    if keeper.summary():
+        c.log(keeper.summary())
