@@ -1,6 +1,6 @@
 # thitran-bot
 
-A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing as well as Lồng bè farming:
+A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing, Lồng bè farming and the gem mine in Lâm Sơn:
 
 | Mode | What it does |
 |---|---|
@@ -8,6 +8,7 @@ A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing 
 | `boat` | Get a boat from Bác Lâm, sail to the fishing ground, cast nets, sail back, sell to the fishing fleet and pack the kept fish |
 | `cage` | Lồng bè on Đảo Hải Ngọc: put in Tôm hùm, harvest, immediately start the next batch and renew the lease in time |
 | `stall` | Only manage your own Sạp chợ (market stall): restock, set prices, empty the till, renew |
+| `mine` | Mỏ Đá Quý in Ga Lâm Sơn: keep the Giấy phép KS renewed, dig Đá quý thô / Đất sét đỏ, have Anh Tuấn cut rings and fire Bình gốm |
 
 Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`).
 
@@ -163,6 +164,45 @@ For energy (8 per Mẻ) the bot eats, as in the other modes, **Khay cá tươi**
 
 It doesn't sell the Tôm hùm; they pile up in the fish basket. With `--pack hai_san_cao_cap` they are packed into Hải sản đại dương after every harvest. That costs 15,000đ and 5 energy per Thùng. At 12 Tôm hùm per Mẻ that is 60 energy, i.e. 3 Khay cá tươi. That's why it is off by default.
 
+### Mỏ Đá Quý (Ga Lâm Sơn)
+
+```bash
+python bot.py mine                          # dig Đá quý thô + Đất sét đỏ, make all three, renew Giấy phép KS
+python bot.py mine --dig gem --craft kimcuong,nhan   # gems and rings only
+python bot.py mine --craft none             # only dig, craft by hand later
+```
+
+In fleet mode: `TT_MODE_<n>=mine` (and options, if any, in `TT_ARGS_<n>`).
+
+The bot repeats, endlessly until Ctrl+C:
+
+1. **Giấy phép Khai thác Khoáng sản (KS)** missing or in its last 3 game days → buy / renew it at Anh Tuấn (`town:permit`, 120,000đ for 14 game days = 2.8 h; the new term is added on top). Not while the Đá quý thô bag is full (150): then no gem can be dug anyway, and an expired KS can be bought again at any time. Without a valid KS the bot only digs Đất sét đỏ.
+2. **Dig** a spot that has grown back (`ls:gather`), standing next to it with the shovel animation for the dig time, like the browser. The order in `--dig` is the priority: by default it digs a Mỏm đá quý whenever one has grown back and Đất sét in between.
+   - Mỏm đá quý G1–G8 in front of the mine wall: 3 energy, 9 s, +1 Đá quý thô, 4% chance of an extra Kim cương thô.
+   - Gò đất sét C1–C12 in the clay pit west of the mine: 2 energy, 6.5 s, +1 Đất sét đỏ.
+3. **Craft** at Anh Tuấn (`ls:gemcut`, Xưởng mài open 6h–22h game time) when the bot is near him anyway, has nothing else to do, or a bag is almost full (max. 150 per material):
+
+| `--craft` | In game | Needs | Result |
+|---|---|---|---|
+| `kimcuong` | 💎 Mài nhẫn kim cương | 1 Kim cương thô + 2 Đá quý thô, 40,000đ, 3 energy | Nhẫn kim cương Lâm Sơn (base 320,000đ) |
+| `nhan` | 💍 Mài nhẫn đá quý | 3 Đá quý thô, 15,000đ, 2 energy | Nhẫn đá quý Lâm Sơn (base 90,000đ) |
+| `gom` | 🏺 Nặn & nung bình gốm | 4 Đất sét đỏ, 8,000đ, 3 energy | Bình gốm đất đỏ Lâm Sơn (base 60,000đ) |
+
+For every Kim cương thô still waiting for its ring, 2 Đá quý thô are kept back instead of going into a Nhẫn đá quý. The rings and Bình gốm stay in the inventory; the bot doesn't sell anything (NPCs don't buy Bình gốm, only player shops do).
+
+| Option | Meaning |
+|---|---|
+| `--dig LIST` | `gem`, `clay`, `all` or `none`; order = priority (default `gem,clay`) |
+| `--craft LIST` | `kimcuong`, `nhan`, `gom`, `all` or `none` (default all three) |
+| `--no-renew` | Don't buy / renew the Giấy phép KS |
+| `--min-money N` | Money reserve the bot won't spend on KS and fees. Crafting also keeps 120,000đ back for the next KS. |
+
+Requirement: the character is already in **Ga Lâm Sơn**. The bot doesn't take the train. Ride over once in the browser; the server then saves the position.
+
+Energy is the real limit (one Nhẫn đá quý costs 11 energy all in). The bot eats from the inventory as in the other modes (see [Automatic energy refill](#automatic-energy-refill)). With nothing left to eat it digs at the pace of regeneration (1 energy per 15 s, i.e. one Đá quý every 45 s). It always keeps at least 1 energy, because working down to 0 gives the sickness Kiệt sức (double energy cost for 15 min).
+
+Walking: the bot walks straight lines like the other modes, but around the Lâm Sơn colliders (workshops, container yard, mine wall, mine cart, Anh Tuấn and the spots themselves). It stands on the side of a spot it comes from. If the server keeps resetting the position on the way (5 walks in a row), it stops and asks you to walk the character to Anh Tuấn once in the browser. A spot or a KS purchase the server rejects (e.g. Mỏm đá quý buried by a landslide) is skipped for 1 min, then 2, 4, … up to 30 min.
+
 ### Sạp chợ (market stall)
 
 The bot manages the account's Sạp: renew, open, set prices, stock goods from the inventory and empty the till. Sales go to the game's customers, who buy from 5:00 to 22:00, even when nobody is online. When there is room on the Sạp, the bot restocks up to the maximum of **40 items**. It repeats this until the goods in the inventory run out.
@@ -295,6 +335,16 @@ Game values: bite after 3–9 s, 1,400 ms to hook, 600 ms latency tolerance, 3 e
 
 State: `you.lamson.shops.LB5 = {owner, name, since, until, longbe: {recipe, qty, out, readyAt} | null}`. It arrives with `you` and as the partial update `ls`. Game time (`clock.c` or `init.clock`) is in game minutes, 2 per real second. The island is in the same world as the town, but rotated by 180°: world = (168 − x, −340 − z). Standing spot LB5: (331, −356), range 3 m.
 
+**Mỏ Đá Quý** (`/js/lamson-ui.js` → `interact`, `/js/towns-ui.js` → `openMine`, `/shared/townlife.js` → `TOWN_PERMITS.KS`, `GEM_NODES`, `GEM_GATHER`, `GEM_RECIPES`, `/shared/lamson.js` → `CLAYS`, `GATHER`)
+
+| Action | Payload | Notes |
+|---|---|---|
+| `town:permit` | `{code: "KS"}` | at Anh Tuấn, 120,000đ, 14 game days; again only when `until − clock <= 3 × 1440` |
+| `ls:gather` | `{node: "G1"}` | sent after the dig animation (`ms`: Đá quý 9,000, Đất sét 6,500), range 2.8 m; Mỏm đá quý need a valid KS |
+| `ls:gemcut` | `{recipe, qty}` | at Anh Tuấn, 6h–22h; `kimcuong`, `nhan`, `gom` |
+
+State: `you.permits.KS = {until}`, `you.mats` (`da_quy_tho`, `kim_cuong_tho`, `dat_set`, max. 150 each), `you.lamson.nodes = {<node>: game minute when it has grown back}`. Lâm Sơn has its own coordinates: world = local + (1000, 170). Anh Tuấn stands at (1128, 225), the Mỏm đá quý at x 1125–1130, z 210–240, the clay pit at x 1066–1115, z 218–260.
+
 **Sạp chợ** (`/js/panels.js` → `openStall`, `/shared/stalls.js` → `STALL`, `STALLS`, `STALL_KINDS`)
 
 | Action | Payload | Notes |
@@ -336,10 +386,11 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 
 | File | Contents |
 |---|---|
-| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall` and `fleet` |
+| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine` and `fleet` |
 | `tt_client.py` | Connection, `act()`, movement, game state |
 | `pier.py` | Pier fishing flow |
 | `boat.py` | Boat fishing flow |
 | `cage.py` | Lồng bè flow (put in, harvest, renew) |
+| `mine.py` | Mỏ Đá Quý flow (Giấy phép KS, digging, rings and Bình gốm) |
 | `packing.py` | Packing fish (`fish:pack`) and eating (Khay cá tươi) |
 | `stall.py` | Managing the Sạp chợ (`stall` mode and `--stall` in the other modes) |

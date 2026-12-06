@@ -171,6 +171,7 @@ class GameClient:
             res = self.sio.call("act", {**payload, "type": type_}, timeout=8)
         except socketio.exceptions.TimeoutError:
             self.log(f"{type_}: no response (timeout)")
+            self.last_error = "timeout"
             return None
         if not isinstance(res, dict) or res.get("ok") is not True:
             err = res.get("error") if isinstance(res, dict) else res
@@ -188,11 +189,15 @@ class GameClient:
     def send_pos(self, anim=ANIM_IDLE):
         self.sio.emit("move", {"x": self.x, "z": self.z, "ry": self.ry, "a": anim, "space": self.space})
 
-    def travel(self, tx, tz, speed, anim, tick=0.1):
+    def travel(self, tx, tz, speed, anim, tick=0.1, max_corrections=None):
         """Drives/walks to the target in small steps, just like the browser sends a move every ~100 ms.
-        speed in m/s – keep it below the server limit, otherwise the server resets the position via 'pos'."""
+        speed in m/s – keep it below the server limit, otherwise the server resets the position via 'pos'.
+        max_corrections: give up after this many 'pos' resets on the way (e.g. walking into a wall)."""
         step = speed * tick
+        start = self.corrections
         while self.alive:
+            if max_corrections is not None and self.corrections - start >= max_corrections:
+                break
             dx, dz = tx - self.x, tz - self.z
             dist = math.hypot(dx, dz)
             if dist < 0.3:

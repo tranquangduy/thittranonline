@@ -7,6 +7,8 @@ Single account:
   python bot.py boat  [options]     Take the boat out, cast nets, pack the kept fish
   python bot.py cage  [options]     Lồng bè (Đảo Hải Ngọc): stock Tôm hùm, harvest, renew the lease
   python bot.py stall [options]     Only tend your own Sạp chợ: restock, prices, till, renew
+  python bot.py mine  [options]     Mỏ Đá Quý (Ga Lâm Sơn): renew Giấy phép KS, dig Đá quý thô / Đất sét đỏ,
+                                    have Anh Tuấn cut rings and fire Bình gốm
   Every mode can also tend the Sạp on the side with --stall <ID>.
 
 Multiple accounts (parallel, one thread each):
@@ -25,6 +27,7 @@ import time
 
 import boat
 import cage
+import mine
 import packing
 import pier
 import stall
@@ -48,6 +51,17 @@ def pack_arg(value):
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e))
     return value
+
+
+def list_arg(valid, what):
+    """argparse type for --dig / --craft: comma list of `valid`, all or none."""
+    def check(value):
+        try:
+            mine.parse_list(value, valid, what)
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(str(e))
+        return value
+    return check
 
 
 def prices_arg(value):
@@ -127,10 +141,21 @@ def build_parser():
     sc.add_argument("--no-rent", dest="rent", action="store_false",
                     help="do NOT rent the spot again if it is free (e.g. after a missed renewal)")
     sub.add_parser("stall", parents=[common], help="Only tend the Sạp chợ (stand at the Sạp, restock, renew)")
+
+    sm = sub.add_parser("mine", parents=[common],
+                        help="Mỏ Đá Quý Lâm Sơn: Giấy phép KS, dig Đá quý thô / Đất sét đỏ, rings and Bình gốm")
+    sm.add_argument("--dig", default="gem,clay", type=list_arg(mine.GATHER, "dig"),
+                    help="what to dig: gem (Đá quý thô, sometimes Kim cương thô; needs Giấy phép KS), "
+                         "clay (Đất sét đỏ), all or none (default %(default)s)")
+    sm.add_argument("--craft", default="kimcuong,nhan,gom", type=list_arg(mine.RECIPES, "craft"),
+                    help="what Anh Tuấn makes: kimcuong (Mài nhẫn kim cương), "
+                         "nhan (Mài nhẫn đá quý), gom (Nặn & nung bình gốm), all or none (default %(default)s)")
+    sm.add_argument("--no-renew", dest="renew", action="store_false",
+                    help="do not buy / renew the Giấy phép KS automatically (120,000đ per 14 game days)")
     return p
 
 
-MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall}
+MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine}
 
 
 def run_one(args):
@@ -248,7 +273,7 @@ def main():
     if argv and argv[0] == "fleet":
         rest = argv[1:]
         if not rest or rest[0] not in MODES:
-            sys.exit("Usage: bot.py fleet <boat|pier|cage|stall> [default options]")
+            sys.exit("Usage: bot.py fleet <boat|pier|cage|stall|mine> [default options]")
         default_mode = rest[0]
         default_args = " ".join(shlex.quote(x) for x in rest[1:])
         accounts = collect_accounts(default_mode, default_args)
