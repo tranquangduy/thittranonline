@@ -9,6 +9,7 @@ Single account:
   python bot.py stall [options]     Only tend your own Sạp chợ: restock, prices, till, renew
   python bot.py mine  [options]     Mỏ Đá Quý (Ga Lâm Sơn): renew Giấy phép KS, dig Đá quý thô / Đất sét đỏ,
                                     have Anh Tuấn cut rings and fire Bình gốm
+  python bot.py farm  [options]     Ruộng thuê (Bình Minh): rent a plot, plant / water / harvest the 6 beds
   Every mode can also tend the Sạp on the side with --stall <ID>.
 
 Multiple accounts (parallel, one thread each):
@@ -27,6 +28,7 @@ import time
 
 import boat
 import cage
+import farm
 import mine
 import packing
 import pier
@@ -105,6 +107,10 @@ def build_parser():
                         help="do not rent the Sạp again if it is free")
     common.add_argument("--max-reconnect", type=int, default=0,
                         help="max. reconnects after a disconnect (0 = unlimited)")
+    common.add_argument("--resume-after", type=float, default=10.0, metavar="MIN",
+                        help="if a person logs into this account (the bot gets kicked), wait this many "
+                             "minutes so they can play, then resume. 0 = stay stopped. Other accounts "
+                             "keep working either way (default %(default)s)")
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="mode", required=True)
@@ -152,40 +158,85 @@ def build_parser():
                          "nhan (Mài nhẫn đá quý), gom (Nặn & nung bình gốm), all or none (default %(default)s)")
     sm.add_argument("--no-renew", dest="renew", action="store_false",
                     help="do not buy / renew the Giấy phép KS automatically (120,000đ per 14 game days)")
+
+    sf = sub.add_parser("farm", parents=[common],
+                        help="Ruộng thuê Bình Minh: rent a plot, plant / water / harvest the 6 beds, renew the lease")
+    sf.add_argument("--plot", default=None,
+                    help="plot A1-A12 (default auto: own plot, else rent a free one; A9-A12 are half price for level <= 8)")
+    sf.add_argument("--crop", default="bap,dua_hau,trai_cay", type=list_arg(farm.CROPS, "crop"),
+                    help="what to grow: bap, rau_cu, ca_chua, thao_moc, bi_do, dua_hau, trai_cay, all or none "
+                         "(default %(default)s). A list rotates: the whole plot grows one crop, then the next")
+    sf.add_argument("--mix", action="store_true",
+                    help="plant the crop list all at once, round-robin per bed, instead of one crop per round")
+    sf.add_argument("--no-renew", dest="renew", action="store_false",
+                    help="do not renew the plot lease automatically (80,000đ / 40,000đ per 7 game days)")
+    sf.add_argument("--no-rent", dest="rent", action="store_false",
+                    help="do not rent a free plot (only tend a plot the account already owns)")
+    sf.add_argument("--no-water", dest="water", action="store_false",
+                    help="do not water (watering costs 1 energy per bed and cuts the grow time by 30%%)")
     return p
 
 
-MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine}
+MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine, "farm": farm}
+
+
+def _wait_stop(seconds, label=""):
+    """Interruptible wait. Returns False if STOP (Ctrl+C) was set during the wait."""
+    end = time.monotonic() + max(0.0, seconds)
+    while not STOP.is_set() and time.monotonic() < end:
+        time.sleep(0.5)
+    return not STOP.is_set()
 
 
 def run_one(args):
     """Connects one account and runs its mode. If the connection drops, a new session
     is set up automatically and the work continues (boat.run takes over a boat that is
-    already out on its own). Exits on a regular finish, on STOP (Ctrl+C), when kicked
-    or on an invalid token."""
+    already out on its own). A kick (someone logged into this account) pauses only THIS
+    account – the rest of the fleet keeps running; with --resume-after it comes back on
+    its own once the person leaves. Exits on a regular finish, on STOP (Ctrl+C), on an
+    invalid token, or on a kick when --resume-after is 0."""
     label = getattr(args, "label", "")
     attempts = 0
     while not STOP.is_set():
         c = GameClient(args.url, args.token, debug=args.debug, label=label)
+        kicked = False
         try:
             c.connect()
             attempts = 0  # connected successfully: reset the reconnect counter
             MODES[args.mode].run(c, args)
-            # Still connected = finished normally (energy/bait used up). Otherwise the
-            # connection dropped silently -> reconnect below.
-            if c.sio.connected or c.kicked or STOP.is_set():
+            if STOP.is_set():
                 return
-            c.log("Connection lost during the run.")
-        except Exception as e:  # dropped connection or similar – reconnect right away
+            kicked = bool(c.kicked)
+            # Still connected and not kicked = finished normally (energy/bait used up).
+            if not kicked and c.sio.connected:
+                return
+            if not kicked:
+                c.log("Connection lost during the run.")
+        except Exception as e:  # dropped connection or similar – reconnect below
             msg = repr(e)
-            c.log("Connection/run interrupted:", msg)
-            if c.kicked or "unauthorized" in msg.lower():
-                c.log("Account logged in elsewhere or token invalid – not reconnecting.")
+            kicked = bool(c.kicked)
+            if not kicked and "unauthorized" in msg.lower():
+                c.log("Token invalid – not reconnecting.")
                 return
+            if not kicked:
+                c.log("Connection/run interrupted:", msg)
         finally:
             c.close()
         if STOP.is_set():
             return
+        if kicked:
+            # A person logged into this account. Do not fight them: wait, then resume.
+            mins = getattr(args, "resume_after", 0) or 0
+            if mins <= 0:
+                log("Logged in elsewhere (a person is using it) – stopping this account. "
+                    "The other accounts keep working. (set --resume-after to auto-resume)", label=label)
+                return
+            log(f"Logged in elsewhere (a person is using it). Pausing {mins:g} min so they can play, then "
+                f"resuming – the other accounts keep working.", label=label)
+            if not _wait_stop(mins * 60, label):
+                return
+            attempts = 0
+            continue
         attempts += 1
         if args.max_reconnect and attempts > args.max_reconnect:
             log(f"More than {args.max_reconnect} reconnects failed – stopping.", label=label)

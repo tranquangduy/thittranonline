@@ -1,6 +1,6 @@
 # thitran-bot
 
-A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing, Lồng bè farming and the gem mine in Lâm Sơn:
+A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing, Lồng bè farming, the gem mine in Lâm Sơn and rented farm plots in Bình Minh:
 
 | Mode | What it does |
 |---|---|
@@ -9,6 +9,7 @@ A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing 
 | `cage` | Lồng bè on Đảo Hải Ngọc: put in Tôm hùm, harvest, immediately start the next batch and renew the lease in time |
 | `stall` | Only manage your own Sạp chợ (market stall): restock, set prices, empty the till, renew |
 | `mine` | Mỏ Đá Quý in Ga Lâm Sơn: keep the Giấy phép KS renewed, dig Đá quý thô / Đất sét đỏ, have Anh Tuấn cut rings and fire Bình gốm |
+| `farm` | Ruộng thuê in Bình Minh: rent a plot, plant / water / harvest the 6 beds (bắp, dưa hấu, giỏ trái cây …), renew the lease |
 
 Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`).
 
@@ -213,6 +214,46 @@ Energy is the real limit (one Nhẫn đá quý costs 11 energy all in). The bot 
 
 Walking: the bot walks straight lines like the other modes, but around the Lâm Sơn colliders (workshops, container yard, mine wall, mine cart, Anh Tuấn and the spots themselves). It stands on the side of a spot it comes from. If the server keeps resetting the position on the way (5 walks in a row), it stops and asks you to walk the character to Anh Tuấn once in the browser. A spot or a KS purchase the server rejects (e.g. Mỏm đá quý buried by a landslide) is skipped for 1 min, then 2, 4, … up to 30 min.
 
+### Ruộng thuê (farm plots, Bình Minh)
+
+```bash
+python bot.py farm                                   # auto: use own plot, else rent a free one; grow bắp + dưa hấu + giỏ trái cây
+python bot.py farm --plot A9 --crop dua_hau          # a specific plot, one crop in all 6 beds
+python bot.py farm --crop bap,dua_hau,trai_cay       # a fixed mix, round-robin across the beds
+```
+
+In fleet mode: `TT_MODE_<n>=farm` and the options in `TT_ARGS_<n>` (e.g. `TT_ARGS_4=--plot A9 --crop bap,dua_hau,trai_cay`).
+
+The bot stands at the plot and repeats, endlessly until Ctrl+C:
+
+1. **Plot**: with `--plot` it uses that one; otherwise it takes a plot the account already rents, or rents a free one. There are 12 plots **A1–A12**. The back row **A9–A12 is reserved for level ≤ 8** at half rent (40,000đ instead of 80,000đ) and can't be renewed once the account reaches level 9 — a fresh low-level account should use these. A non-newbie account automatically skips them and takes A1–A8.
+2. **Harvest** every ripe bed into the inventory (`farm:harvest`, 2 energy per bed). The crops (Bắp nếp, Dưa hấu, Giỏ trái cây …) land in the bag; the bot doesn't sell them (put a `tap_hoa` Sạp on the side with `--stall` to sell, or hand them to a shop).
+3. **Plant** every empty bed (`farm:plant`, seed cost + 2 energy per bed). A crop list **rotates**: the whole plot grows one crop, and only once the whole batch is harvested does the next crop go in (`bap,rau_cu,ca_chua` → all 6 bắp, harvest, all 6 rau củ, harvest, all 6 cà chua, then back to bắp). With `--mix` the list is instead planted all at once, round-robin per bed (bed 1 → crop 1, bed 2 → crop 2, …). It only plants as many beds as money and energy allow.
+4. **Water** the newly planted beds (`farm:water`, 1 energy per bed): watering cuts the remaining grow time by 30%, so it's done right after planting.
+5. **Renew** the lease when ≤ 2 game days are left (`farm:renew`), then sleep until the earliest bed is ripe.
+
+| Crop | Seed | Grows in | Harvest (market value) |
+|---|---|---|---|
+| `bap` 🌽 Bắp nếp | 2,000đ | 3 h game | ×3 (30,000đ) |
+| `rau_cu` 🥬 Rổ rau củ | 3,500đ | 4 h game | ×3 (54,000đ) |
+| `ca_chua` 🍅 Cà chua | 4,200đ | 5 h game | ×4 (64,000đ) |
+| `thao_moc` 🌿 Thảo mộc | 3,000đ | 4 h game | ×3 (42,000đ) |
+| `bi_do` 🎃 Bí đỏ | 6,500đ | 6 h game | ×3 (84,000đ) |
+| `dua_hau` 🍉 Dưa hấu | 8,000đ | 7 h game | ×3 (105,000đ) |
+| `trai_cay` 🍍 Giỏ trái cây | 10,000đ | 8 h game | ×3 (120,000đ) |
+
+| Option | Meaning |
+|---|---|
+| `--plot A1–A12` | Which plot (default auto: own, else rent a free one; A9–A12 are the half-price newbie plots) |
+| `--crop LIST` | `bap`, `rau_cu`, `ca_chua`, `thao_moc`, `bi_do`, `dua_hau`, `trai_cay`, `all` or `none` (default `bap,dua_hau,trai_cay`). A list rotates one crop at a time; the order is the rotation order |
+| `--mix` | Plant the crop list all at once (round-robin per bed) instead of one crop per round |
+| `--no-renew` | Don't renew the plot lease |
+| `--no-rent` | Only tend a plot the account already owns, don't rent a free one |
+| `--no-water` | Don't water (saves 1 energy per bed, but the crops grow 30% slower) |
+| `--min-money N` | Money reserve the bot won't spend on rent or seeds |
+
+Requirement: the character is in **Bình Minh** (the plots are west of Bác Ba's farm). The bot doesn't take the train. Energy is eaten from the inventory as in the other modes (see [Automatic energy refill](#automatic-energy-refill)); a full round of 6 beds costs about 30 energy. One crop ripening together means fewer actions; a mix ripens staggered and the bot wakes for each.
+
 ### Sạp chợ (market stall)
 
 The bot manages the account's Sạp: renew, open, set prices, stock goods from the inventory and empty the till. Sales go to the game's customers, who buy from 5:00 to 22:00, even when nobody is online. When there is room on the Sạp, the bot restocks up to the maximum of **40 items**. It repeats this until the goods in the inventory run out.
@@ -293,6 +334,8 @@ The bot doesn't buy food. It has to be in the inventory or be packed from your o
 ### Options for all modes
 
 `--min-energy N` (energy reserve that is never used), `--min-money N` (money reserve for packing, Giống and rent), `--pack`, `--food`, `--stall` and the other Sạp options, `--pause` and `--jitter` (wait time between actions), `--debug` (show all server events), `--url` and `--token`.
+
+**`--resume-after MIN` (default 10):** the server allows only one session per account. If a person logs into an account the bot is running, the bot for **that** account is kicked — the **other accounts in the fleet keep working regardless** (a kick never stops the whole fleet; only Ctrl+C does). Instead of fighting the person, the kicked account waits `--resume-after` minutes (so they can play) and then reconnects and continues on its own. Set `--resume-after 0` to leave a kicked account stopped until the next start. Raise it (e.g. `--resume-after 60`) if you often play an account by hand and don't want the bot to reclaim it so soon. In fleet mode the value applies to every account; override one with `TT_ARGS_<n>=--resume-after 0`.
 
 ## Protocol
 
@@ -396,12 +439,13 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 
 | File | Contents |
 |---|---|
-| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine` and `fleet` |
+| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm` and `fleet` |
 | `start.bat` | Windows start wizard: asks for 2 accounts (boat + mine), writes `.env`, starts the fleet |
 | `tt_client.py` | Connection, `act()`, movement, game state |
 | `pier.py` | Pier fishing flow |
 | `boat.py` | Boat fishing flow |
 | `cage.py` | Lồng bè flow (put in, harvest, renew) |
 | `mine.py` | Mỏ Đá Quý flow (Giấy phép KS, digging, rings and Bình gốm) |
+| `farm.py` | Ruộng thuê flow (rent/renew a plot, plant, water, harvest the 6 beds) |
 | `packing.py` | Packing fish (`fish:pack`) and eating (Khay cá tươi) |
 | `stall.py` | Managing the Sạp chợ (`stall` mode and `--stall` in the other modes) |
