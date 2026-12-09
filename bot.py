@@ -11,6 +11,9 @@ Single account:
                                     have Anh Tuấn cut rings and fire Bình gốm
   python bot.py farm  [options]     Ruộng thuê (Bình Minh): rent a plot, plant / water / harvest the 6 beds
   python bot.py bee   [options]     Tổ ong rừng (Ga Lâm Sơn): take honey from the hives, have Cô Hương bottle it
+  python bot.py wood  [options]     Rừng thông (Ga Lâm Sơn): chop the pines P1–P20 for Khúc gỗ thông
+  python bot.py pen   [options]     Chuồng gia súc (Ga Lâm Sơn): raise cattle / pigs / hill chickens, keep the pen
+                                    100 % clean, renew the lease and the Giấy Kiểm dịch Thú y
   Every mode can also tend the Sạp on the side with --stall <ID>.
   In a fleet, a boat account can bring its goods to a Sạp account every few hours with --handover-to <LABEL>.
 
@@ -41,7 +44,9 @@ import farm
 import handover
 import mine
 import packing
+import pen
 import pier
+import wood
 import stall
 import status
 from tt_client import STOP, GameClient, log
@@ -75,6 +80,22 @@ def list_arg(valid, what):
             raise argparse.ArgumentTypeError(str(e))
         return value
     return check
+
+
+def raise_arg(value):
+    try:
+        pen.parse_raise(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
+
+
+def pines_arg(value):
+    try:
+        wood.parse_pines(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
 
 
 def prices_arg(value):
@@ -242,10 +263,36 @@ def build_parser():
                     help="do not rent a free plot (only tend a plot the account already owns)")
     sf.add_argument("--no-water", dest="water", action="store_false",
                     help="do not water (watering costs 1 energy per bed and cuts the grow time by 30%%)")
+
+    sn = sub.add_parser("pen", parents=[common],
+                        help="Chuồng gia súc Lâm Sơn: raise cattle / pigs / hill chickens, clean, TY, renew the lease")
+    sn.add_argument("--pen", default="auto", metavar="CNLx",
+                    help="CNL1–CNL8 (default auto: your own pen, else the nearest free one is rented)")
+    sn.add_argument("--raise", dest="raise_", default="bo", type=raise_arg, metavar="LIST",
+                    help="what to raise, in order of priority: bo (Bò thịt: 6 Bắp + 120,000đ -> 4 Thịt bò), "
+                         "sua (Bò sữa: 4 Bắp + 40,000đ -> 6 Sữa tươi), heo (Heo bản: 5 Rau củ + 80,000đ -> 4 Thịt heo), "
+                         "gado (Gà đồi: 3 Bắp + 35,000đ -> 3 Thịt gà) or all. Each batch takes the first one whose feed "
+                         "and money are there (default %(default)s)")
+    sn.add_argument("--qty", type=int, default=pen.MAX_QTY, choices=range(1, pen.MAX_QTY + 1),
+                    help="Lứa per batch (default %(default)s)")
+    sn.add_argument("--batches", type=int, default=0, help="number of batches (0 = endless)")
+    sn.add_argument("--renew-days", type=float, default=1.9,
+                    help="renew the lease this many game days before expiry (server allows at most 2; 1 day = 12 min)")
+    sn.add_argument("--no-renew", dest="renew", action="store_false", help="do not renew the lease automatically")
+    sn.add_argument("--no-rent", dest="rent", action="store_false",
+                    help="do not rent a pen (only tend the pen the account already has)")
+    sn.add_argument("--no-ty", dest="ty", action="store_false",
+                    help="do not buy / renew the Giấy Kiểm dịch Thú y at Cô Hương (60,000đ per 14 game days, +25 %% yield)")
+
+    sw = sub.add_parser("wood", parents=[common], help="Rừng thông Lâm Sơn: chop the pines P1–P20 for Khúc gỗ thông")
+    sw.add_argument("--pines", default="all", type=pines_arg, metavar="LIST",
+                    help="which pines: all (default), south (P1–P9), north (P10–P20) or a list like P1,P2,P3")
+    sw.add_argument("--max-logs", type=int, default=0, metavar="N",
+                    help="stop after N Khúc gỗ thông (default 0 = endless; a full bag of 150 makes the bot wait)")
     return p
 
 
-MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine, "farm": farm, "bee": bee}
+MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine, "farm": farm, "bee": bee, "pen": pen, "wood": wood}
 
 
 def _wait_stop(seconds, label=""):

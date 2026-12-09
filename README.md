@@ -1,6 +1,6 @@
 # thitran-bot
 
-A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing, Lồng bè farming, the gem mine and the bee yard in Lâm Sơn and rented farm plots in Bình Minh:
+A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing, Lồng bè farming, the gem mine, the bee yard, the pine forest and the cattle pens in Lâm Sơn and rented farm plots in Bình Minh:
 
 | Mode | What it does |
 |---|---|
@@ -11,6 +11,8 @@ A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing 
 | `mine` | Mỏ Đá Quý in Ga Lâm Sơn: keep the Giấy phép KS renewed, dig Đá quý thô / Đất sét đỏ, have Anh Tuấn cut rings and fire Bình gốm |
 | `farm` | Ruộng thuê in Bình Minh: rent a plot, plant / water / harvest the 6 beds (bắp, dưa hấu, giỏ trái cây …), renew the lease |
 | `bee` | Tổ ong rừng in Ga Lâm Sơn: take honey from the hives, eat when energy runs out, have Cô Hương bottle it once the bag is full |
+| `wood` | Rừng thông in Ga Lâm Sơn: chop the pines P1–P20 for Khúc gỗ thông, the nearest grown-back one first, eat when energy runs out |
+| `pen` | Chuồng gia súc in Ga Lâm Sơn: raise Bò thịt / Bò sữa / Heo bản / Gà đồi, keep the pen 100 % clean, keep the Giấy Kiểm dịch Thú y and the lease renewed |
 
 Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`). In a fleet, a boat account can bring its goods to a Sạp account every few hours (see [Handover](#handover-boat-account--sạp-account)).
 
@@ -277,6 +279,82 @@ Requirement: the character stands at the hives on the **summit of Phố Chợ N�
 Walking: the 20–30 m between the hives and Cô Hương are full of obstacles: the bamboo fence around the garden (only a 2 m gate to the square in the south fence and one to the car park in the west fence), the hives and herb clumps, the drying rack and honey shed, the stone railing on the east edge, the pond right in front of the gate, the stone benches, the toilet hut between pond and Hợp tác xã, the Hợp tác xã itself, the shrine with incense burner and lanterns, and the car bollards. The simple corner detour of the other modes can't find the gates, so this mode plans on a 25 cm grid (A*, then straightened); the usual way goes through the south gate, east around the pond and between pond and toilet hut to Cô Hương. If something that is not on the map blocks the way (a parked motorbike, a new prop), the server resets the position, the bot blocks that spot, plans around it and remembers it for 30 minutes. After 5 walks in a row that don't arrive it stops and asks you to walk the character to the hives once in the browser.
 
 **Testing one account on its own:** `python bot.py --env .env.biene fleet bee` reads only `.env.biene` (not `.env`), so none of the other accounts start. `.env.biene` holds a single account (`TT_TOKEN_1`, `TT_LABEL_1`, `TT_MODE_1=bee`). Don't run the same token in the main fleet at the same time: the server allows one session per account. `--env FILE` works with every command.
+
+### Rừng thông (Khúc gỗ thông, Ga Lâm Sơn)
+
+```bash
+python bot.py wood                             # chop all 20 pines, nearest grown-back one first
+python bot.py wood --pines north               # only P10–P20 (along the Đường Vòng Đồi)
+python bot.py --env .env.wood fleet wood       # test ONE account from its own file
+```
+
+In fleet mode: `TT_MODE_<n>=wood` (and options, if any, in `TT_ARGS_<n>`).
+
+The bot repeats, endlessly until Ctrl+C:
+
+1. **Chop** (`ls:gather`, 🪓 Chặt cây thông) the nearest pine that has grown back: stand next to the trunk with the axe animation for 8 s, like the browser. 2 energy, +1 Khúc gỗ thông (labor skill 3 / 6 / 9: 25 / 50 / 100 % chance of 2). A pine grows back after 240 game minutes (2 real minutes); while all chosen pines are growing back, the bot waits at the one that is ready next.
+2. **Eat** when energy runs out, as in the other modes (see [Automatic energy refill](#automatic-energy-refill)). With nothing left to eat it chops at the pace of regeneration.
+3. **Bag full** (150 Khúc gỗ thông in the material bag): the bot waits until there is room again.
+
+The logs stay in the material bag. In a rented Xưởng (Bác Minh) the Máy cưa xẻ gỗ turns them into Gỗ xẻ, which Chú Kiên in Bình Minh buys; the bot doesn't do that (yet).
+
+| Option | Meaning |
+|---|---|
+| `--pines LIST` | `all` (default), `south` (P1–P9, between Phố Ga and Phố Thung Lũng Thông), `north` (P10–P20, along the Đường Vòng Đồi) or a list like `P1,P2,P3` |
+| `--max-logs N` | Stop after N Khúc gỗ thông (default 0 = endless) |
+
+Requirement: the character is in Ga Lâm Sơn, best in the pine forest on the west slope. Walk there once in the browser.
+
+Walking: between the trees the bot plans on the 25 cm grid around the trunks, the house lots along Phố Thung Lũng Thông, the walled Suối Khoáng terrace and villa block, the Bãi đỗ Đầu Cao Tốc car park, the spring at the head of the stream and the west edge of the map. It walks straight across the Suối Thông and the Đường Vòng Đồi. If something not on the map blocks the way (a parked car), it plans around it, as in the bee mode.
+
+### Chuồng gia súc (cattle pens, Ga Lâm Sơn)
+
+```bash
+python bot.py pen                              # own pen (else rent the nearest free one), Bò thịt, 2 Lứa per batch
+python bot.py pen --pen CNL3 --raise heo       # Heo bản in pen CNL3
+python bot.py pen --raise bo,heo               # Bò thịt while there is Bắp, else Heo bản with Rổ rau củ
+```
+
+In fleet mode: `TT_MODE_<n>=pen` and the options in `TT_ARGS_<n>` (e.g. `TT_ARGS_6=--raise bo,heo`).
+
+The bot repeats, endlessly until Ctrl+C:
+
+1. **Rent** the pen if it isn't rented (`ls:shop:rent`, 80,000đ for 7 game days; one pen per person in both towns) and **renew** it in the last 2 game days (`ls:shop:renew`).
+2. **Clean** (`ls:pen:clean`, 🧹 Dọn chuồng, 2 energy each) until 🧹 Chuồng sạch is back at 100 %, every time it drops below. Every Lứa makes the pen 20 % dirtier; below 50 % disease costs 30 % of the yield, at 90 % or more the batch gives +20 % when it is collected. The bot always cleans before collecting.
+3. **Collect** a finished batch (`ls:shop:collect`); the products go to the inventory.
+4. **Start** the next batch (`ls:shop:process`): the first recipe in `--raise` whose feed and money are there, up to 2 Lứa (`--qty`). The Lứa run one after another.
+5. **Giấy Chứng nhận Kiểm dịch Thú y (TY)**: while a batch runs, the bot walks up to Cô Hương in front of the Hợp tác xã and buys it (`town:permit`, 60,000đ for 14 game days, +25 % yield, needs the pen ≥ 80 % clean). It renews it in the last 3 game days. If the way up fails, it keeps raising without TY and tries again later. In the game, Dịch vụ công can also renew the TY automatically from the bank account.
+
+| `--raise` | In game | Per Lứa | Time per Lứa | Result per Lứa (without bonus) |
+|---|---|---|---|---|
+| `bo` | Nuôi bò thịt | 6 Bắp nếp luộc, 120,000đ, 3 energy | 720 game min (6 real min) | 4 Thịt bò cao nguyên (60,000đ) |
+| `sua` | Nuôi bò sữa | 4 Bắp nếp luộc, 40,000đ, 2 energy | 300 game min (2.5 real min) | 6 Sữa tươi cao nguyên (15,000đ) |
+| `heo` | Nuôi heo bản | 5 Rổ rau củ, 80,000đ, 3 energy | 600 game min (5 real min) | 4 Thịt heo bản (45,000đ) |
+| `gado` | Nuôi gà đồi | 3 Bắp nếp luộc, 35,000đ, 2 energy | 420 game min (3.5 real min) | 3 Thịt gà ta (30,000đ) |
+
+With a clean pen and TY, a batch gives about 45 % more.
+
+**Feed:** Bắp nếp luộc and Rổ rau củ are only sold by Bác Ba in Bình Minh (or grown on a Ruộng thuê, `farm` mode). The bot does not take the train, so the feed has to be in the inventory; Bò thịt eats 60 Bắp per real hour. Without feed the bot keeps the pen clean and the lease renewed and starts again as soon as feed is in the inventory. It never eats the feed or the Sữa tươi unless `--food` names them.
+
+**Money:** a new batch always leaves the next lease renewal (80,000đ) and the next TY (60,000đ) untouched, plus `--min-money`.
+
+**Selling:** the products stay in the inventory. Cô Hương buys them at 65 % of the market value, which barely covers feed bought from Bác Ba; on a Sạp at market value or more the pen pays off.
+
+| Option | Meaning |
+|---|---|
+| `--pen CNLx` | Pen CNL1–CNL8 (default `auto`: own pen, else the nearest free one is rented) |
+| `--raise LIST` | What to raise, in order of priority: `bo`, `sua`, `heo`, `gado` or `all` (default `bo`) |
+| `--qty N` | Lứa per batch, 1–2 (default 2) |
+| `--batches N` | Stop after N batches (default 0 = endless) |
+| `--renew-days D` | Renew the lease this many game days before expiry (default 1.9, at most 2) |
+| `--no-renew` | Don't renew the lease |
+| `--no-rent` | Don't rent a pen, only tend the one the account already has |
+| `--no-ty` | Don't buy the Giấy Kiểm dịch Thú y |
+| `--min-money N` | Money reserve the bot won't spend |
+
+Requirement: the character is in Ga Lâm Sơn, best at the pens: two rows of four between Phố Chợ Núi and the tea hill (CNL1–CNL4 with the door to the south, CNL5–CNL8 with the door to the north). Walk there once in the browser.
+
+Walking: the way from the pens to Cô Hương (90–115 m) goes over the tea hill. The railing along the upper pass road and around the turnaround is in the way, so the bot walks around it to the east, onto the summit, between the car park and the herb garden and past the pond. It plans on the same 25 cm grid as the bee mode and gets around things that are not on the map (parked cars) the same way.
 
 ### Ruộng thuê (farm plots, Bình Minh)
 
@@ -571,7 +649,7 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 
 | File | Contents |
 |---|---|
-| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm`, `bee` and `fleet`; `--env FILE` reads the accounts from another file |
+| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm`, `bee`, `wood`, `pen` and `fleet`; `--env FILE` reads the accounts from another file |
 | `start.bat` | Windows start wizard: asks for 2 accounts (boat + mine), writes `.env`, starts the fleet |
 | `tt_client.py` | Connection, `act()`, movement, game state, `log()` / `report()` |
 | `status.py` | Fleet status table (one block per account), log files in `logs/`, warnings |
@@ -581,6 +659,8 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 | `mine.py` | Mỏ Đá Quý flow (Giấy phép KS, digging, rings and Bình gốm) |
 | `farm.py` | Ruộng thuê flow (rent/renew a plot, plant, water, harvest the 6 beds) |
 | `bee.py` | Tổ ong rừng flow (take honey, bottle it at Cô Hương; obstacle map of the summit) |
+| `wood.py` | Rừng thông flow (chop the pines P1–P20; obstacle map of the west slope) |
+| `pen.py` | Chuồng gia súc flow (rent/renew the pen, clean, raise, collect, Giấy Kiểm dịch Thú y; way up to Cô Hương) |
 | `pathing.py` | Walking around obstacles: corner detours (`route`), grid planner for fenced places (`plan`), getting unstuck (`walk`) |
 | `handover.py` | Handover from a boat account to a Sạp account (face-to-face trade) |
 | `packing.py` | Packing fish (`fish:pack`) and eating (Khay cá tươi) |

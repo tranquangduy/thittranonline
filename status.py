@@ -43,6 +43,8 @@ SHORT = {
     "nhan_da_quy": "Nhẫn", "nhan_kim_cuong_ls": "Nhẫn KC", "binh_gom": "Bình gốm",
     "bap": "Bắp", "rau_cu": "Rau củ", "ca_chua": "Cà chua", "thao_moc": "Thảo mộc", "bi_do": "Bí đỏ",
     "dua_hau": "Dưa hấu", "trai_cay": "Trái cây",
+    "go_thong": "Khúc gỗ",
+    "sua_tuoi": "Sữa", "thit_bo": "Thịt bò", "thit_heo": "Thịt heo", "thit_ga": "Thịt gà",
 }
 FISH_GOODS = ("ca_tuoi", "muc_tuoi", "hai_san_cao_cap")
 
@@ -229,6 +231,16 @@ def goods_text(b):
     elif b.mode == "farm":
         out += [f"{SHORT[i]} {_inv(y, i)}" for i in ("bap", "rau_cu", "ca_chua", "thao_moc", "bi_do", "dua_hau",
                                                      "trai_cay") if _inv(y, i)]
+    elif b.mode == "wood":
+        out.append(f"Khúc gỗ {_mat(y, 'go_thong')}/150")
+    elif b.mode == "pen":
+        pid = next((p for p, sh in (((y.get("lamson") or {}).get("shops")) or {}).items()
+                    if p.startswith("CNL") and (sh or {}).get("owner") == y.get("id")), None)
+        if pid:
+            clean = (((y.get("lamson") or {}).get("shops") or {}).get(pid) or {}).get("clean")
+            out.append(f"{pid} sạch {100 if clean is None else int(clean)}%")
+        out += [f"{SHORT[i]} {_inv(y, i)}" for i in ("bap", "rau_cu", "sua_tuoi", "thit_bo", "thit_heo", "thit_ga")
+                if _inv(y, i)]
     k = _keeper(b)
     if k:
         stock = k.stock()
