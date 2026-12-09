@@ -29,7 +29,14 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
 # Animation codes, as the browser sends them in the move packet
-ANIM_IDLE, ANIM_WALK, ANIM_BOAT = 0, 1, 7
+ANIM_IDLE, ANIM_WALK, ANIM_RUN, ANIM_BOAT = 0, 1, 2, 7
+# Browser (js/view-mode.js PACE.third): walk 5.2 m/s, run (Shift) 9 m/s. No running with a cold or an urgent need
+# (shared/needs.js NEED.URGENT 85), exactly like the browser.
+RUN_SPEED = 8.5
+NEED_URGENT = 85
+RUN_STRIKES = 3
+RUN_RETRY = 300                     # s: after the server rejected running, walk this long, then run again
+WALK_FALLBACK = 4.0
 # /shared/world.js TIME.GAME_MIN_PER_SEC: 1 game day = 12 real minutes
 GAME_MIN_PER_SEC = 2
 
@@ -61,6 +68,9 @@ class GameClient:
         self.space = "town"
         self.kicked = None
         self.corrections = 0
+        self.run_speed = RUN_SPEED   # 0 = never run (--no-run); set to 0 when the server keeps rejecting it
+        self.run_strikes = 0
+        self.run_pause_until = 0.0   # time.monotonic() until which the bot walks (server rejected running)
         self.last_error = None  # reason for the last rejected action (e.g. weather)
         self._clock = None      # last game time from the server (game minutes)
         self._clock_at = 0.0    # time.monotonic() when it was received
@@ -227,9 +237,19 @@ class GameClient:
         """Drives/walks to the target in small steps, just like the browser sends a move every ~100 ms.
         speed in m/s – keep it below the server limit, otherwise the server resets the position via 'pos'.
         max_corrections: give up after this many 'pos' resets on the way (e.g. walking into a wall)."""
+        running = anim == ANIM_WALK and self.can_run(speed)
+        if running:
+            speed, anim = self.run_speed, ANIM_RUN
         step = speed * tick
         start = self.corrections
+        reset_running = False
         while self.alive:
+            if running and self.corrections > start:
+                # Reset while running: walk the rest of this leg. If it then gets through without a reset, the
+                # server did not accept the running speed (a wall would stop the walking just the same).
+                running, reset_running = False, True
+                speed, anim = speed if speed < self.run_speed else WALK_FALLBACK, ANIM_WALK
+                step, start = speed * tick, self.corrections
             if max_corrections is not None and self.corrections - start >= max_corrections:
                 break
             dx, dz = tx - self.x, tz - self.z
@@ -242,7 +262,20 @@ class GameClient:
             self.ry = math.atan2(dx, dz)
             self.send_pos(anim)
             time.sleep(tick + random.uniform(0, 0.02))
+        if reset_running and self.corrections == start and math.hypot(tx - self.x, tz - self.z) < 0.3:
+            self.run_strikes += 1
+            if self.run_strikes >= RUN_STRIKES:
+                self.log(f"The server keeps resetting the position while running ({self.run_speed} m/s) – "
+                         f"walking for {RUN_RETRY // 60} min, then running again.")
+                self.run_pause_until = time.monotonic() + RUN_RETRY
+                self.run_strikes = 0
+        elif running and self.corrections == start:
+            self.run_strikes = 0
         self.send_pos(ANIM_IDLE if anim != ANIM_BOAT else ANIM_BOAT)
+
+    def can_run(self, speed):
+        y = self.you or {}
+        return self.run_speed > speed and time.monotonic() >= self.run_pause_until and (y.get("need") or 0) < NEED_URGENT and "cold" not in (y.get("sickness") or [])
 
     def sleep(self, seconds, step=0.5):
         """Waits, but returns immediately once the connection is gone or Ctrl+C was pressed."""

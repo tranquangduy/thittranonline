@@ -11,7 +11,8 @@ Single account:
                                     have Anh Tuấn cut rings and fire Bình gốm
   python bot.py farm  [options]     Ruộng thuê (Bình Minh): rent a plot, plant / water / harvest the 6 beds
   python bot.py bee   [options]     Tổ ong rừng (Ga Lâm Sơn): take honey from the hives, have Cô Hương bottle it
-  python bot.py wood  [options]     Rừng thông (Ga Lâm Sơn): chop the pines P1–P20 for Khúc gỗ thông
+  python bot.py wood  [options]     Rừng thông (Ga Lâm Sơn): chop the pines P1–P20 for Khúc gỗ thông, then saw
+                                    them into Gỗ xẻ in a rented Xưởng (Cụm xưởng Lâm Sơn)
   python bot.py pen   [options]     Chuồng gia súc (Ga Lâm Sơn): raise cattle / pigs / hill chickens, keep the pen
                                     100 % clean, renew the lease and the Giấy Kiểm dịch Thú y
   Every mode can also tend the Sạp on the side with --stall <ID>.
@@ -49,6 +50,7 @@ import pier
 import wood
 import stall
 import status
+import tt_client
 from tt_client import STOP, GameClient, log
 
 
@@ -93,6 +95,14 @@ def raise_arg(value):
 def pines_arg(value):
     try:
         wood.parse_pines(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
+
+
+def workshop_arg(value):
+    try:
+        wood.parse_workshop(value)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e))
     return value
@@ -156,6 +166,11 @@ def build_parser():
                              "muc_tuoi (Đóng khay mực ống), hai_san_cao_cap (Đóng thùng hải sản đại dương). "
                              "Default: boat = all, pier/cage = none")
     common.add_argument("--min-money", type=int, default=0, help="money reserve that is never spent")
+    common.add_argument("--run-speed", type=float, default=tt_client.RUN_SPEED, metavar="M/S",
+                        help="run like Shift in the browser on every walk (browser: 9 m/s; default %(default)s). "
+                             "Not with a cold or an urgent need; if the server keeps rejecting it the bot walks")
+    common.add_argument("--no-run", dest="run_speed", action="store_const", const=0.0,
+                        help="never run, always walk (4 m/s)")
     common.add_argument("--stall", default=None,
                         help="tend a Sạp chợ on the side: ID (e.g. C1, HN_C1) or auto (= your own). "
                              "Default: off (in stall mode: auto)")
@@ -288,7 +303,14 @@ def build_parser():
     sw.add_argument("--pines", default="all", type=pines_arg, metavar="LIST",
                     help="which pines: all (default), south (P1–P9), north (P10–P20) or a list like P1,P2,P3")
     sw.add_argument("--max-logs", type=int, default=0, metavar="N",
-                    help="stop after N Khúc gỗ thông (default 0 = endless; a full bag of 150 makes the bot wait)")
+                    help="stop after N Khúc gỗ thông were chopped (default 0 = endless)")
+    sw.add_argument("--saw-at", type=int, default=wood.MAT_CAP, choices=range(1, wood.MAT_CAP + 1), metavar="N",
+                    help="walk to the Cụm xưởng and saw once the bag holds N Khúc gỗ thông (1–150, default %(default)s)")
+    sw.add_argument("--workshop", default="auto", type=workshop_arg, metavar="Xn",
+                    help="Xưởng for the Máy cưa xẻ gỗ: auto (own one, else X1, else the next free one; rented for "
+                         "60,000đ / 7 game days), X1–X8, or none (no sawing). Default %(default)s")
+    sw.add_argument("--no-renew", dest="renew", action="store_false",
+                    help="do not renew the Xưởng lease automatically")
     return p
 
 
@@ -314,6 +336,7 @@ def run_one(args):
     attempts = 0
     while not STOP.is_set():
         c = GameClient(args.url, args.token, debug=args.debug, label=label)
+        c.run_speed = getattr(args, "run_speed", tt_client.RUN_SPEED)
         kicked = False
         status.report(label, "connecting …")
         try:

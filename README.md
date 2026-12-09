@@ -11,7 +11,7 @@ A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing 
 | `mine` | Mỏ Đá Quý in Ga Lâm Sơn: keep the Giấy phép KS renewed, dig Đá quý thô / Đất sét đỏ, have Anh Tuấn cut rings and fire Bình gốm |
 | `farm` | Ruộng thuê in Bình Minh: rent a plot, plant / water / harvest the 6 beds (bắp, dưa hấu, giỏ trái cây …), renew the lease |
 | `bee` | Tổ ong rừng in Ga Lâm Sơn: take honey from the hives, eat when energy runs out, have Cô Hương bottle it once the bag is full |
-| `wood` | Rừng thông in Ga Lâm Sơn: chop the pines P1–P20 for Khúc gỗ thông, the nearest grown-back one first, eat when energy runs out |
+| `wood` | Rừng thông in Ga Lâm Sơn: chop the pines P1–P20 for Khúc gỗ thông, then walk to the Cụm xưởng, rent a Xưởng and saw the logs into Gỗ xẻ |
 | `pen` | Chuồng gia súc in Ga Lâm Sơn: raise Bò thịt / Bò sữa / Heo bản / Gà đồi, keep the pen 100 % clean, keep the Giấy Kiểm dịch Thú y and the lease renewed |
 
 Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`). In a fleet, a boat account can bring its goods to a Sạp account every few hours (see [Handover](#handover-boat-account--sạp-account)).
@@ -294,18 +294,31 @@ The bot repeats, endlessly until Ctrl+C:
 
 1. **Chop** (`ls:gather`, 🪓 Chặt cây thông) the nearest pine that has grown back: stand next to the trunk with the axe animation for 8 s, like the browser. 2 energy, +1 Khúc gỗ thông (labor skill 3 / 6 / 9: 25 / 50 / 100 % chance of 2). A pine grows back after 240 game minutes (2 real minutes); while all chosen pines are growing back, the bot waits at the one that is ready next.
 2. **Eat** when energy runs out, as in the other modes (see [Automatic energy refill](#automatic-energy-refill)). With nothing left to eat it chops at the pace of regeneration.
-3. **Bag full** (150 Khúc gỗ thông in the material bag): the bot waits until there is room again.
+3. **Saw** once the bag holds `--saw-at` Khúc gỗ thông (default 150 = full): walk to the 🏭 Cụm xưởng Lâm Sơn, rent the Xưởng (`--workshop`, default `auto`: the own one, else X1, else the next free one; `ls:shop:rent`, 60,000đ for 7 game days, one per person) and run the 🪚 Máy cưa xẻ gỗ (`ls:shop:process`):
 
-The logs stay in the material bag. In a rented Xưởng (Bác Minh) the Máy cưa xẻ gỗ turns them into Gỗ xẻ, which Chú Kiên in Bình Minh buys; the bot doesn't do that (yet).
+| In game | Needs | Result |
+|---|---|---|
+| 🪚 Máy cưa xẻ gỗ | 1 Khúc gỗ thông, no energy, 10 game min each, at most 20 per batch | 1 Gỗ xẻ (material bag, max. 150) |
+
+   A batch of 20 takes 100 real seconds. The bot collects the finished batch (`ls:shop:collect`) and loads the next one until every log is in; the last batch keeps running and is collected on the next visit. Then it walks back to the forest.
+4. **Lease:** on every visit the bot renews the Xưởng in its last 2 game days (`ls:shop:renew`, 60,000đ). If a renewal is due before the next sawing trip, it makes an extra trip for it.
+
+Gỗ xẻ stays in the material bag; Chú Kiên in Bình Minh buys it (the bot does not take the train). When 150 Gỗ xẻ are in the bag the bot stops sawing (a finished batch stays in the Xưởng) and says so; with the log bag full as well it waits. With `--workshop none` the bot only chops and waits with a full bag.
 
 | Option | Meaning |
 |---|---|
 | `--pines LIST` | `all` (default), `south` (P1–P9, between Phố Ga and Phố Thung Lũng Thông), `north` (P10–P20, along the Đường Vòng Đồi) or a list like `P1,P2,P3` |
-| `--max-logs N` | Stop after N Khúc gỗ thông (default 0 = endless) |
+| `--saw-at N` | Walk to the Cụm xưởng once the bag holds N Khúc gỗ thông, 1–150 (default 150) |
+| `--workshop Xn` | Xưởng for the Máy cưa: `auto` (default: own one, else X1, else the next free one), `X1`–`X8`, or `none` (no sawing) |
+| `--no-renew` | Don't renew the Xưởng lease |
+| `--max-logs N` | Stop after N chopped Khúc gỗ thông (default 0 = endless) |
+| `--min-money N` | Money reserve the bot won't spend on the Xưởng |
 
 Requirement: the character is in Ga Lâm Sơn, best in the pine forest on the west slope. Walk there once in the browser.
 
-Walking: between the trees the bot plans on the 25 cm grid around the trunks, the house lots along Phố Thung Lũng Thông, the walled Suối Khoáng terrace and villa block, the Bãi đỗ Đầu Cao Tốc car park, the spring at the head of the stream and the west edge of the map. It walks straight across the Suối Thông and the Đường Vòng Đồi. If something not on the map blocks the way (a parked car), it plans around it, as in the bee mode.
+Walking to the Cụm xưởng: the way is long (about 230 m from the south pines, up to 340 m from the north ones, about 30–40 seconds each way at running speed). A grid over all of it would be too slow, so the bot walks in stages: through the forest to the Đường Vòng Đồi at the west end of the Đường Chân Đồi, then along the middle of the Đường Chân Đồi in 20 m legs straight to the Cụm xưởng. X1–X4 open onto the street, X5–X8 onto the yard behind it. Each leg is planned on the grid on its own. On the way: the stone benches on both pavements, the Sạp LS_C4–LS_C6 of the Chợ Cụm Xưởng, Bác Minh, the Chung cư Phố Thông and the Nhà Trọ Thông Xanh. When a parked car or a lamp post stands on the middle of the street, the bot tries the lanes beside it and skips a spot that is blocked completely. If the blocks it has learned close every way, it forgets them and plans again. If the way fails anyway, it goes back to chopping and tries again 2 minutes later.
+
+Walking in the forest: between the trees the bot plans on the 25 cm grid around the trunks, the house lots along Phố Thung Lũng Thông, the walled Suối Khoáng terrace and villa block, the Bãi đỗ Đầu Cao Tốc car park, the spring at the head of the stream and the west edge of the map. It walks straight across the Suối Thông and the Đường Vòng Đồi. If something not on the map blocks the way (a parked car), it plans around it, as in the bee mode.
 
 ### Chuồng gia súc (cattle pens, Ga Lâm Sơn)
 
@@ -529,7 +542,9 @@ The bot doesn't buy food. It has to be in the inventory or be packed from your o
 
 ### Options for all modes
 
-`--min-energy N` (energy reserve that is never used), `--min-money N` (money reserve for packing, Giống and rent), `--pack`, `--food`, `--stall` and the other Sạp options, `--pause` and `--jitter` (wait time between actions), `--debug` (show all server events), `--url` and `--token`.
+`--min-energy N` (energy reserve that is never used), `--min-money N` (money reserve for packing, Giống and rent), `--pack`, `--food`, `--stall` and the other Sạp options, `--run-speed M/S` / `--no-run` (see below), `--pause` and `--jitter` (wait time between actions), `--debug` (show all server events), `--url` and `--token`.
+
+**Running:** in every mode the bot runs wherever it walks, like holding Shift in the browser: 8.5 m/s instead of 4 m/s (the browser runs at 9 m/s and walks at 5.2 m/s). As in the browser, it walks instead while it has a cold or an urgent need (Cần vệ sinh 85+). If the server resets the position while running, the bot walks the rest of that leg. When a leg then gets through without a reset 3 times in a row, the server evidently doesn't accept the running speed right now: the bot walks for 5 minutes and then runs again (it says so in the log). It never switches to walking for good. `--run-speed 6` runs slower, `--no-run` always walks. Boat trips keep the boat's speed.
 
 **`--resume-after MIN` (default 10):** the server allows only one session per account. If a person logs into an account the bot is running, the bot for **that** account is kicked — the **other accounts in the fleet keep working regardless** (a kick never stops the whole fleet; only Ctrl+C does). Instead of fighting the person, the kicked account waits `--resume-after` minutes (so they can play) and then reconnects and continues on its own. Set `--resume-after 0` to leave a kicked account stopped until the next start. Raise it (e.g. `--resume-after 60`) if you often play an account by hand and don't want the bot to reclaim it so soon. In fleet mode the value applies to every account; override one with `TT_ARGS_<n>=--resume-after 0`.
 
@@ -659,7 +674,7 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 | `mine.py` | Mỏ Đá Quý flow (Giấy phép KS, digging, rings and Bình gốm) |
 | `farm.py` | Ruộng thuê flow (rent/renew a plot, plant, water, harvest the 6 beds) |
 | `bee.py` | Tổ ong rừng flow (take honey, bottle it at Cô Hương; obstacle map of the summit) |
-| `wood.py` | Rừng thông flow (chop the pines P1–P20; obstacle map of the west slope) |
+| `wood.py` | Rừng thông flow (chop the pines P1–P20, saw them in a Xưởng; obstacle map of the west slope and the Đường Chân Đồi) |
 | `pen.py` | Chuồng gia súc flow (rent/renew the pen, clean, raise, collect, Giấy Kiểm dịch Thú y; way up to Cô Hương) |
 | `pathing.py` | Walking around obstacles: corner detours (`route`), grid planner for fenced places (`plan`), getting unstuck (`walk`) |
 | `handover.py` | Handover from a boat account to a Sạp account (face-to-face trade) |

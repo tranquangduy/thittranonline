@@ -233,6 +233,8 @@ def goods_text(b):
                                                      "trai_cay") if _inv(y, i)]
     elif b.mode == "wood":
         out.append(f"Khúc gỗ {_mat(y, 'go_thong')}/150")
+        if _mat(y, "go_xe"):
+            out.append(f"Gỗ xẻ {_mat(y, 'go_xe')}/150")
     elif b.mode == "pen":
         pid = next((p for p, sh in (((y.get("lamson") or {}).get("shops")) or {}).items()
                     if p.startswith("CNL") and (sh or {}).get("owner") == y.get("id")), None)
