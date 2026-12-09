@@ -410,7 +410,7 @@ State: `you.permits.KS = {until}`, `you.mats` (`da_quy_tho`, `kim_cuong_tho`, `d
 | `stall:collect` | `{stall}` | at the Sạp, empties the till |
 | `stall:rent` | `{stall, kind}` | at the Sạp, 1 Sạp per person |
 
-Standing spot in front of the counter: 2 m in front of the Sạp center, e.g. C1 (18, −53.6), HN_C1 (266, −311). `you.stall` is the ID of your own Sạp.
+Standing spot in front of the counter: 2 m in front of the Sạp center, e.g. C1 (18, −56.6), HN_C1 (266, −311). `you.stall` is the ID of your own Sạp.
 
 **Inventory** (`/js/panels.js`, `/shared/world.js` → `ITEMS`)
 

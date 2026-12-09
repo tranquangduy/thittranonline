@@ -63,7 +63,8 @@ def _stalls():
         s, c = round(math.sin(ry)), round(math.cos(ry))
         out[sid] = {"zone": zone, "x": x, "z": z, "front": (x + s * reach, z + c * reach), "region": region, "rent": rent}
 
-    for sid, zone, x, z, ry in (("C1", "cang", 18, -55.6, 0), ("C2", "cang", 23.5, -55.6, 0), ("C3", "cang", 13.0, -55.6, 0),
+    # C1-C3: moved 3 m back to the new Đường Cảng sidewalk edge (server "đợt 4b", z -55.6 -> -58.6)
+    for sid, zone, x, z, ry in (("C1", "cang", 18, -58.6, 0), ("C2", "cang", 23.5, -58.6, 0), ("C3", "cang", 13.0, -58.6, 0),
                                 ("P1", "pho", 9.6, 26.5, -math.pi / 2), ("P2", "pho", 9.6, 32, -math.pi / 2),
                                 ("P3", "pho", 10.6, 37.5, -math.pi / 2),
                                 ("V1", "san", 74.6, 54, -math.pi / 2), ("V2", "san", 74.6, 84.5, -math.pi / 2),
@@ -82,7 +83,7 @@ def _stalls():
     return out
 
 
-STALLS = _stalls()   # e.g. C1: front (18, -53.6) · HN_C1: front (266, -311)
+STALLS = _stalls()   # e.g. C1: front (18, -56.6) · HN_C1: front (266, -311)
 
 
 def parse_prices(text):
