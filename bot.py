@@ -11,6 +11,7 @@ Single account:
                                     have Anh Tuấn cut rings and fire Bình gốm
   python bot.py farm  [options]     Ruộng thuê (Bình Minh): rent a plot, plant / water / harvest the 6 beds
   Every mode can also tend the Sạp on the side with --stall <ID>.
+  In a fleet, a boat account can bring its goods to a Sạp account every few hours with --handover-to <LABEL>.
 
 Multiple accounts (parallel, one thread each):
   python bot.py fleet boat --ground xakhoi --keep --trips 0
@@ -29,6 +30,7 @@ import time
 import boat
 import cage
 import farm
+import handover
 import mine
 import packing
 import pier
@@ -82,6 +84,14 @@ def range_arg(value):
     return value
 
 
+def items_arg(value):
+    try:
+        handover.parse_items(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
+
+
 def is_on(value):
     return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -126,6 +136,19 @@ def build_parser():
                         help="do not renew the Sạp automatically")
     common.add_argument("--no-stall-rent", dest="stall_rent", action="store_false",
                         help="do not rent the Sạp again if it is free")
+    common.add_argument("--handover-to", default=None, metavar="LABEL",
+                        help="boat mode in a fleet: every --handover-every hours walk the goods to this account "
+                             "(its TT_LABEL_<n>, e.g. GaCon), which pays --handover-pay for them. Default: off")
+    common.add_argument("--handover-every", type=float, default=4.0, metavar="HOURS",
+                        help="real hours between two handovers (default %(default)g)")
+    common.add_argument("--handover-pay", type=int, default=10000, metavar="DONG",
+                        help="what the receiving account pays for the whole delivery (default %(default)s; "
+                             "the fisher gets 95 %% after the 5 %% trade tax)")
+    common.add_argument("--handover-items", default=None, type=items_arg,
+                        help="goods to hand over, at most 4 kinds. Default: what the receiver's Sạp sells "
+                             "(its TT_STALL_PRICES_<n>), else ca_tuoi,muc_tuoi,hai_san_cao_cap")
+    common.add_argument("--handover-keep", type=int, default=5, metavar="N",
+                        help="Khay cá tươi the fisher keeps for eating (default %(default)s)")
     common.add_argument("--max-reconnect", type=int, default=0,
                         help="max. reconnects after a disconnect (0 = unlimited)")
     common.add_argument("--resume-after", type=float, default=10.0, metavar="MIN",
@@ -223,6 +246,7 @@ def run_one(args):
         kicked = False
         try:
             c.connect()
+            handover.attach(c, label, args)  # lets fleet accounts find each other for handovers
             attempts = 0  # connected successfully: reset the reconnect counter
             MODES[args.mode].run(c, args)
             if STOP.is_set():
@@ -242,6 +266,7 @@ def run_one(args):
             if not kicked:
                 c.log("Connection/run interrupted:", msg)
         finally:
+            handover.detach(c, label)
             c.close()
         if STOP.is_set():
             return
@@ -297,6 +322,10 @@ def collect_accounts(default_mode, default_args):
             args += " --stall-auto-price"
         if os.environ.get(f"TT_STALL_PRICE_RANGE_{n}"):
             args += " --stall-price-range " + shlex.quote(os.environ[f"TT_STALL_PRICE_RANGE_{n}"])
+        # Handover from a boat account to a Sạp account: TT_HANDOVER_TO_<n>=GaCon (+ _EVERY_, _PAY_)
+        for var, opt in (("TO", "--handover-to"), ("EVERY", "--handover-every"), ("PAY", "--handover-pay")):
+            if os.environ.get(f"TT_HANDOVER_{var}_{n}"):
+                args += f" {opt} " + shlex.quote(os.environ[f"TT_HANDOVER_{var}_{n}"])
         accounts.append({
             "token": token,
             "label": os.environ.get(f"TT_LABEL_{n}", f"acc{n}"),

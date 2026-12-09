@@ -11,7 +11,7 @@ A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing 
 | `mine` | Mỏ Đá Quý in Ga Lâm Sơn: keep the Giấy phép KS renewed, dig Đá quý thô / Đất sét đỏ, have Anh Tuấn cut rings and fire Bình gốm |
 | `farm` | Ruộng thuê in Bình Minh: rent a plot, plant / water / harvest the 6 beds (bắp, dưa hấu, giỏ trái cây …), renew the lease |
 
-Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`).
+Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`). In a fleet, a boat account can bring its goods to a Sạp account every few hours (see [Handover](#handover-boat-account--sạp-account)).
 
 > Only use this against your own server or with the operator's permission.
 
@@ -80,7 +80,7 @@ Start:
 .venv/bin/python bot.py fleet boat --ground xakhoi --keep --trips 0 --refill-to 30
 ```
 
-Account 1 uses the default mode `boat` with the options from the command line: after every trip it packs the kept fish and eats Khay cá tươi. Account 2 runs with its own `TT_ARGS_2` because of `TT_MODE_2=cage`. The default command-line options only apply to accounts in the default mode. If an account with a different mode has no `TT_ARGS_<n>`, it starts with the defaults (for `cage`: your own Lồng bè, 4 Lứa Tôm hùm). `TT_STALL_<n>`, `TT_STALL_PRICES_<n>`, `TT_STALL_AUTO_PRICE_<n>=1` and `TT_STALL_PRICE_RANGE_<n>` append `--stall`, `--stall-prices`, `--stall-auto-price` and `--stall-price-range` to the account's options, whatever its mode. If a `TT_TOKEN_<n>` is empty or commented out, the account is skipped. A token that appears twice is skipped as well, so an account doesn't kick itself out.
+Account 1 uses the default mode `boat` with the options from the command line: after every trip it packs the kept fish and eats Khay cá tươi. Account 2 runs with its own `TT_ARGS_2` because of `TT_MODE_2=cage`. The default command-line options only apply to accounts in the default mode. If an account with a different mode has no `TT_ARGS_<n>`, it starts with the defaults (for `cage`: your own Lồng bè, 4 Lứa Tôm hùm). `TT_HANDOVER_TO_<n>`, `TT_HANDOVER_EVERY_<n>` and `TT_HANDOVER_PAY_<n>` append `--handover-to`, `--handover-every` and `--handover-pay`. `TT_STALL_<n>`, `TT_STALL_PRICES_<n>`, `TT_STALL_AUTO_PRICE_<n>=1` and `TT_STALL_PRICE_RANGE_<n>` append `--stall`, `--stall-prices`, `--stall-auto-price` and `--stall-price-range` to the account's options, whatever its mode. If a `TT_TOKEN_<n>` is empty or commented out, the account is skipped. A token that appears twice is skipped as well, so an account doesn't kick itself out.
 
 To have account 2 only sell at the Sạp, without Lồng bè (the account must be in the same area as the Sạp, i.e. in Bình Minh for C1):
 
@@ -299,7 +299,7 @@ Where the bot stands:
 **Automatic prices** (`--stall-auto-price`, `.env`: `TT_STALL_AUTO_PRICE_<n>=1`): The bot sets the prices itself from the supply (on the Sạp + in the inventory) and the game hours:
 - Every check (every 2 game hours) it counts what sold since the last check and learns per item how many buyers the Sạp gets. The model comes from the game code: buyers ∝ the zone's demand by hour (`stallDemand` in `/shared/stalls.js`, e.g. Chợ cảng for seafood 2.1 before 10:00, 1.8 from 15:00 to 19:00, else 1.1) × `priceAttract`. Competing Sạp and standing at the Sạp are included in what it learns (last 2 game days).
 - Then it picks the price that sells the current supply within the next `--stall-cover` market hours (default 17 = one market day). A lot of goods → cheaper, little → dearer. Since the hour only changes the number of customers, one price for all hours earns the most for a given amount of goods; rush hours sell more by themselves. The hours matter for how much can still be sold before closing and the next morning.
-- Limits: inside `--stall-price-range` (default 0.8–2× market value), at most ±15 % per change, only changes of 5 % or more, at most one change per item every 2 game hours. Until it has seen 2 market hours of sales it only moves a price into the range. The log shows every change with the reason, e.g. `price Khay cá tươi 44,000đ -> 37,500đ (1.70× market value · 104 to sell · ~133 buyers per market day at market value)`.
+- Limits: inside `--stall-price-range` (default 1–2× market value), at most ±15 % per change, only changes of 5 % or more, at most one change per item every 2 game hours. Until it has seen 2 market hours of sales it only moves a price into the range. Hard floor: an auto price is never below 1× the market value (Khay cá tươi never under 22,000đ), even after rounding to the 500đ step; a lower MIN in `--stall-price-range` is rejected. A price that is already below the floor on the Sạp is raised at the next check. The log shows every change with the reason, e.g. `price Khay cá tươi 44,000đ -> 37,500đ (1.70× market value · 104 to sell · ~133 buyers per market day at market value)`.
 - Goods in the inventory only count if the account is in the same area as the Sạp. What it learned survives a reconnect, but not a restart of `bot.py`; a restart starts again from the price on the Sạp.
 - In a simulation over 10 game days with the game's customer model, it came close to the best fixed price in every case (which you only know afterwards): with plenty of Khay about 8× the revenue of 50,000đ fixed, with scarce Hải sản about 1.7× the revenue of 95,000đ fixed.
 
@@ -310,10 +310,48 @@ Where the bot stands:
 | `--stall ID` | Sạp ID or `auto` (= your own). Off if not given; `auto` in `stall` mode |
 | `--stall-prices LIST` | Default `ca_tuoi=28000,muc_tuoi=40000,hai_san_cao_cap=110000`. With `--stall-auto-price` only the goods and their order count |
 | `--stall-auto-price` | Set the prices automatically (see below). `.env`: `TT_STALL_AUTO_PRICE_<n>=1` |
-| `--stall-price-range MIN-MAX` | Auto prices as multiples of the market value, default `0.8-2.0`. `.env`: `TT_STALL_PRICE_RANGE_<n>` |
+| `--stall-price-range MIN-MAX` | Auto prices as multiples of the market value, default `1.0-2.0`. MIN must be at least 1: the bot never sells below the market value. `.env`: `TT_STALL_PRICE_RANGE_<n>` |
 | `--stall-cover HOURS` | Auto prices aim to sell the current supply within this many market hours, default `17` (one market day 5:00–22:00) |
 | `--stall-kind` | `hai_san` (default), `an_uong`, `tap_hoa`, `hoa_cay`; only for re-renting |
 | `--no-stall-renew` / `--no-stall-rent` | Don't renew / don't re-rent a Sạp that has become free |
+
+### Handover (boat account → Sạp account)
+
+In a fleet, a boat account can bring its goods to a Sạp account every few hours. The Sạp account pays a fixed amount for the whole delivery:
+
+```
+TT_LABEL_2=GaCon          # Sạp account, e.g. TT_MODE_2=stall, TT_STALL_2=C1
+TT_LABEL_5=Tieu Kê        # boat account
+TT_HANDOVER_TO_5=GaCon    # = the receiver's TT_LABEL (accents, case and spaces don't matter)
+TT_HANDOVER_EVERY_5=4     # real hours between two handovers
+TT_HANDOVER_PAY_5=10000   # what GaCon pays for the whole delivery
+```
+
+Both accounts must run in the **same** `python bot.py fleet boat …` (the bot coordinates the two sides directly) and be in Bình Minh. Both need level 2 (game rule for trading between players).
+
+What happens, between two boat trips, once the interval is over:
+1. **Pack:** fish in the basket are packed into the goods to hand over. This also happens with `--pack none`, because raw fish can't be traded.
+2. **Check:** the receiver is online, not out at sea, has stood still for 5 s (normally at its Sạp) and has the cash. If not, it tries again after the next trip.
+3. **Walk:** it walks to a free spot 1.4 m from the receiver. The way leads around the known harbor obstacles: Kho Cảng, the crate stacks, the parked truck, the Sạp counters, Chú Sáu and Bác Lâm. It keeps to Đường Cảng instead of cutting through the harbor yard. If the server keeps putting it back on a leg (something not on the map, e.g. a lamp post or a vehicle), it blocks that spot, plans a way around and tries again, up to 4 times.
+4. **Trade** (the game's face-to-face trade, `trade:*`):
+   - The fisher invites, and the receiver accepts only the fisher it expects right now.
+   - The fisher puts in the goods and the receiver puts in the cash.
+   - After the 3 s review, both confirm.
+   - Cash given to another player is taxed 5 %, so of 10,000đ the fisher gets 9,500đ.
+   - The receiver's Sạp then restocks from its inventory.
+5. **Back:** it walks back to Bác Lâm (the boat).
+
+If something goes wrong (receiver walked off, trade not confirmed in 60 s, server warning), it is cancelled with nothing lost, and the next try comes after 20 minutes.
+
+**What is handed over:** by default, what the receiver's Sạp sells (its `TT_STALL_PRICES_<n>`), at most 4 kinds. 5 Khay cá tươi always stay with the fisher for eating. Other goods stay in the fisher's inventory.
+
+| Option | Meaning |
+|---|---|
+| `--handover-to LABEL` | Receiving account (its `TT_LABEL_<n>`). `.env`: `TT_HANDOVER_TO_<n>`. Off if not given |
+| `--handover-every HOURS` | Real hours between two handovers, default 4. `.env`: `TT_HANDOVER_EVERY_<n>` |
+| `--handover-pay DONG` | What the receiver pays for the whole delivery, default 10000. `.env`: `TT_HANDOVER_PAY_<n>` |
+| `--handover-items LIST` | Goods to hand over instead of the receiver's Sạp goods, e.g. `ca_tuoi,muc_tuoi` |
+| `--handover-keep N` | Khay cá tươi the fisher keeps for eating, default 5 |
 
 ### Packing fish
 
@@ -427,6 +465,18 @@ State: `you.permits.KS = {until}`, `you.mats` (`da_quy_tho`, `kim_cuong_tho`, `d
 | `stall:rent` | `{stall, kind}` | at the Sạp, 1 Sạp per person |
 | `stall:release` | `{stall}` | at the Sạp: give it back; goods go back into the bag, the till into the wallet, no refund for the rest of the lease (not used by the bot) |
 | `stall:config` | `{stall, kind}` or `{stall, name}` | change the kind (only when the Sạp is empty) or the name (not used by the bot) |
+
+**Trade between players** (`/js/p2p-ui.js`, `/shared/p2p.js` → `P2P`; used by the handover)
+
+| Action / event | Payload | Note |
+|---|---|---|
+| `trade:invite` | `{to}` | player id, within 2.5 m; level ≥ 2 on both sides |
+| event `notice` | `{kind: 'trade-invite', from, name}` | at the invited player |
+| `trade:accept` | `{from}` | opens the trade; the server then sends event `trade` to both |
+| event `trade` | `{id, with, mine, theirs, bothLocked, readyAt, now, warn}` / `{id, closed, done, reason}` | `mine` / `theirs`: `{items: {item: qty}, cash, locked, confirmed}` |
+| `trade:lock` | `{on, items: [{item, qty}], cash}` | sets and locks your side; changing anything unlocks both |
+| `trade:confirm` | – | after both locked and `readyAt` (3 s review); goods and cash move when both confirmed |
+| `trade:cancel` | – | also when one walks further than 3.5 m away. Cash is taxed 5 %; at most 4 kinds, 999 per item |
 
 Standing spot in front of the counter: 2 m in front of the Sạp center, e.g. C1 (18, −56.6), HN_C1 (266, −311). `you.stall` is the ID of your own Sạp.
 

@@ -63,7 +63,7 @@ BASE_PRICES = {
 OPEN_HOURS = (5, 22)       # STALL.HOURS: customers buy from 5:00 to 22:00
 PRICE_STEP = 500           # price step of the Sạp panel (minimum 1,000đ)
 MIN_PRICE_FACTOR = 1.0     # auto prices never go below the market value (hard floor, not configurable lower)
-DEFAULT_PRICE_RANGE = "1.0-2.0"   # auto prices stay between 1× and 2× the market value
+DEFAULT_PRICE_RANGE = "1.5-2.0"   # auto prices stay between 1× and 2× the market value
 DEFAULT_COVER = 17.0       # sell the current supply within this many market hours (17 = one market day)
 MAX_MOVE = 0.15            # change a price by at most 15 % per adjustment
 DEADBAND = 0.05            # ... and only if it moves by at least 5 %

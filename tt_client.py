@@ -10,6 +10,9 @@ Protocol (read from the browser client, as of build 25c53cc730a7 / CLIENT_REV 2)
   Game time  : 'clock' {c, ...} or init.clock – game minutes, 2 game minutes per real second
   Correction : 'pos' {x, z, space} – the server sets the position (teleport, boat launch, anti-cheat)
   Session    : 'kicked' – only one session per account is allowed
+  Notices    : 'notice' {kind, ...} – e.g. kind 'trade-invite' {from, name} (/js/main.js onNotice)
+  Trade      : 'trade' {id, with, mine, theirs, bothLocked, readyAt, now, warn} or {id, closed, done, reason}
+               (/js/p2p-ui.js onTrade) – see handover.py
 """
 import math
 import random
@@ -57,6 +60,10 @@ class GameClient:
         self.last_error = None  # reason for the last rejected action (e.g. weather)
         self._clock = None      # last game time from the server (game minutes)
         self._clock_at = 0.0    # time.monotonic() when it was received
+        self.moved_at = time.monotonic()   # last time the bot sent a new position
+        self.notice_hooks = []  # callables(notice dict), run for every 'notice' (handover.py: trade invites)
+        self.trade = None       # last 'trade' view from the server (handover.py)
+        self.trade_changed = threading.Condition()
         self._ready = threading.Event()
         self._wire()
 
@@ -111,6 +118,22 @@ class GameClient:
             self.x, self.z = data.get("x", self.x), data.get("z", self.z)
             self.space = data.get("space") or self.space
             self.log(f"Server sets position -> ({self.x:.1f}, {self.z:.1f})")
+
+        @sio.on("notice")
+        def on_notice(n):
+            if isinstance(n, dict):
+                for hook in list(self.notice_hooks):
+                    try:
+                        hook(n)
+                    except Exception as e:   # a hook must never break the event loop
+                        self.log("notice hook failed:", repr(e))
+
+        @sio.on("trade")
+        def on_trade(v):
+            if isinstance(v, dict):
+                with self.trade_changed:
+                    self.trade = {**v, "_at": time.monotonic()}
+                    self.trade_changed.notify_all()
 
         @sio.on("kicked")
         def on_kicked(msg):
@@ -187,6 +210,8 @@ class GameClient:
         return res
 
     def send_pos(self, anim=ANIM_IDLE):
+        if anim != ANIM_IDLE:
+            self.moved_at = time.monotonic()
         self.sio.emit("move", {"x": self.x, "z": self.z, "ry": self.ry, "a": anim, "space": self.space})
 
     def travel(self, tx, tz, speed, anim, tick=0.1, max_corrections=None):

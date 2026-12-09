@@ -12,6 +12,8 @@ Flow:
      The fishing fleet buys at 65 % of the market price; with keep=true up to 50 % stay in the basket.
   7. Pack the fish in the basket (packing.py, act fish:pack): Đóng khay cá tươi, Đóng khay mực ống,
      Đóng thùng hải sản đại dương. Khay cá tươi is what gets eaten (default --food ca_tuoi).
+  8. Every --handover-every hours (with --handover-to): walk the goods over to a Sạp account of the fleet,
+     which pays --handover-pay for them, then back to Bác Lâm (handover.py).
 
 Fishing grounds from /shared/sea.js (FISHING_GROUNDS):
   ganbo    Bãi cá gần bờ             x  22, z -112, r 12, 2–3 fish/net
@@ -23,6 +25,7 @@ In 'drizzle' weather (rough sea) the server does not allow any trips.
 import random
 import time
 
+import handover
 import packing
 import stall
 from tt_client import ANIM_BOAT, ANIM_WALK
@@ -82,6 +85,7 @@ def run(c, args):
     reserve = START_ENERGY + NET_ENERGY + args.min_energy  # after packing, enough energy remains for the next trip
 
     keeper = stall.Keeper(c, args)  # Sạp chợ on the side (--stall / TT_STALL_<n>)
+    courier = handover.Courier(c, args, getattr(args, "label", ""), reserve)  # goods to a Sạp account (--handover-to)
 
     def pack_basket():
         if packs and c.alive:
@@ -90,6 +94,9 @@ def run(c, args):
         # between two trips: extend / restock the Sạp / empty the till (only walks there when needed)
         if c.alive:
             keeper.service()
+        # every few hours: bring the goods to the Sạp account of the fleet, then back to the boat
+        if c.alive:
+            courier.service()
 
     c.log("Packing after each trip: " + (", ".join(packing.FISH_PACKS[p]["label"] for p in packs) or "off")
           + " · Food: " + packing.menu_text(args))
@@ -179,3 +186,5 @@ def run(c, args):
         c.log("Packed: " + ", ".join(f"{n}× {packing.FISH_PACKS[p]['name']}" for p, n in packed.items()))
     if keeper.summary():
         c.log(keeper.summary())
+    if courier.summary():
+        c.log(courier.summary())

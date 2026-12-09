@@ -28,6 +28,7 @@ import random
 import time
 
 import packing
+import pathing
 import stall
 from cage import fmt_left
 from tt_client import ANIM_IDLE, ANIM_WALK, GAME_MIN_PER_SEC
@@ -135,58 +136,14 @@ OBSTACLES = [
     *[(n["pos"][0] - n["half"], n["pos"][0] + n["half"], n["pos"][1] - n["half"], n["pos"][1] + n["half"])
       for n in NODES.values()],
 ]
-BODY = 0.4                             # keep this far from every box
-TURN = 1.0                             # detour waypoints sit this far outside a box corner
+BODY = pathing.BODY                    # keep this far from every box
+TURN = pathing.TURN                    # detour waypoints sit this far outside a box corner
+_grow, _inside, _hit = pathing.grow, pathing.inside, pathing.hit
 
 
-def _grow(r, d):
-    return r[0] - d, r[1] + d, r[2] - d, r[3] + d
-
-
-def _inside(p, r):
-    return r[0] < p[0] < r[1] and r[2] < p[1] < r[3]
-
-
-def _hit(a, b, r):
-    """Where (0–1) the segment a->b enters box r, or None (Liang–Barsky)."""
-    t0, t1 = 0.0, 1.0
-    dx, dz = b[0] - a[0], b[1] - a[1]
-    for p, q in ((-dx, a[0] - r[0]), (dx, r[1] - a[0]), (-dz, a[1] - r[2]), (dz, r[3] - a[1])):
-        if p == 0:
-            if q < 0:
-                return None
-            continue
-        t = q / p
-        if p < 0:
-            t0 = max(t0, t)
-        else:
-            t1 = min(t1, t)
-        if t0 > t1:
-            return None
-    return t0
-
-
-def route(a, b, depth=0):
-    """Waypoints from a to b (b included) that go around the OBSTACLES via box corners."""
-    hits = []
-    for r in OBSTACLES:
-        g = _grow(r, BODY)
-        if _inside(a, g) or _inside(b, g):
-            continue   # already touching it (or the target is next to it): nothing to avoid
-        t = _hit(a, b, g)
-        if t is not None:
-            hits.append((t, r))
-    if not hits or depth >= 6:
-        return [b]
-    _, r = min(hits)
-    g, c = _grow(r, BODY), _grow(r, BODY + TURN)
-    corners = [w for w in ((c[0], c[2]), (c[0], c[3]), (c[1], c[2]), (c[1], c[3])) if math.dist(a, w) > 0.05]
-    # a detour corner right next to another box would skip that box (see the _inside check above): avoid those
-    corners = [w for w in corners if not any(_inside(w, _grow(o, BODY)) for o in OBSTACLES)] or corners
-    free = [w for w in corners if _hit(a, w, g) is None] or corners      # reachable without crossing the box
-    clear = [w for w in free if _hit(w, b, g) is None]                    # ... and from there on to b
-    w = min(clear or free, key=lambda w: math.dist(a, w) + math.dist(w, b))
-    return route(a, w, depth + 1) + route(w, b, depth + 1)
+def route(a, b):
+    """Waypoints from a to b (b included) that go around the OBSTACLES via box corners (pathing.route)."""
+    return pathing.route(a, b, OBSTACLES, BODY, TURN)
 
 
 def stand_spot(n, frm):
