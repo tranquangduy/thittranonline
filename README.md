@@ -33,7 +33,7 @@ Then enter the token in `.env`. To get it: log in in the browser, open the devel
 For two accounts, **account 1 by boat** and **account 2 in the Mỏ Đá Quý** (Lâm Sơn), just double-click `start.bat`:
 
 1. On the first start it creates the Python environment and installs the requirements. Python 3.8+ must be installed from python.org with "Add python.exe to PATH" ticked.
-2. It asks for the name and token of both accounts and writes `.env` (account 2 gets `TT_MODE_2=mine`). An existing `.env` can be kept (Y) or entered again (N); the old one is saved as `.env.bak`.
+2. It asks for the name and token of both accounts and writes `.env` (account 2 gets `TT_MODE_2=mine`). An existing `.env` is never changed: the bot starts with it right away (e.g. after unpacking a new version over the old folder). To enter new accounts, delete or rename `.env` first.
 3. It starts both: `bot.py fleet boat --ground xakhoi --keep --trips 0 --pack none`.
 
 The options are at the top of the file: `BOAT_ARGS` for the boat, `MINE_ARGS` for the mine (e.g. `--dig gem --craft kimcuong,nhan`). Ctrl+C stops the bots; the window stays open afterwards so you can read the log. The mine account must already be in Lâm Sơn.

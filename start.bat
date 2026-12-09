@@ -12,8 +12,8 @@ rem   - asks for 2 accounts (name + token) and writes .env:
 rem       account 1 = boat + fishing                  (options: BOAT_ARGS)
 rem       account 2 = Mo Da Quy, the gem mine in Lam Son (options: MINE_ARGS)
 rem   - then starts both:  bot.py fleet boat BOAT_ARGS
-rem  An existing .env can be kept (Y) or entered again (N); the old one is
-rem  saved as .env.bak.
+rem  An existing .env is never changed: the bot starts with it right away.
+rem  To enter the accounts again, delete or rename .env first.
 rem ==========================================================================
 set "BOAT_ARGS=--ground xakhoi --keep --trips 0 --pack none"
 rem Options for the mine account, empty = dig gems + clay and make all rings
@@ -43,29 +43,16 @@ if errorlevel 1 goto :fail
 :venv_ok
 "%PY%" -c "import socketio, websocket" >nul 2>&1
 if not errorlevel 1 goto :deps_ok
-echo Installing the requirements (only needed once) ...
-"%PY%" -m pip install --disable-pip-version-check -q -r requirements.txt
+echo Installing the requirements (only needed once, can take a few minutes) ...
+"%PY%" -m pip install --disable-pip-version-check --progress-bar off -r requirements.txt
 if errorlevel 1 goto :fail
 :deps_ok
 
-rem ---- Existing .env: keep it or enter the accounts again ----
+rem ---- Existing .env: always used as it is, never overwritten ----
 if not exist ".env" goto :wizard
-set "TOKENS=0"
-for /f "delims=" %%l in ('findstr /b /r /c:"TT_TOKEN_[0-9][0-9]*=[0-9a-zA-Z']" ".env"') do set /a TOKENS+=1
-if !TOKENS! equ 0 goto :wizard
-echo Found a .env with !TOKENS! account(s):
-setlocal DisableDelayedExpansion
-for /f "tokens=3 delims=_=" %%n in ('findstr /b /r /c:"TT_TOKEN_[0-9][0-9]*=[0-9a-zA-Z']" ".env"') do (
-    echo    account %%n:
-    for /f "tokens=1,* delims==" %%a in ('findstr /b /r /c:"TT_LABEL_%%n=" /c:"TT_MODE_%%n=" ".env"') do echo       %%a = %%b
-)
-endlocal
-echo    (an account without TT_MODE_^<n^> goes out by boat)
-echo.
-:ask_keep
-choice /c YN /n /m "Start with this .env? Y = start, N = enter the 2 accounts again: "
-if errorlevel 2 goto :wizard
-if not errorlevel 1 goto :ask_keep
+echo Using the existing .env (it is not changed). Accounts:
+for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"TT_LABEL_" ".env"') do echo    %%a = %%b
+echo To enter new accounts: delete or rename .env and start this file again.
 goto :start
 
 rem ---- Wizard: 2 accounts ----
@@ -119,13 +106,8 @@ set /a I+=1
 goto :ask_account
 
 :write_env
-rem Back up a hand-made .env; one written by this wizard is not backed up again,
-rem so .env.bak keeps the original even after several wizard runs.
-set "BACKUP="
-if not exist ".env" goto :backup_done
-findstr /b /c:"# Created by start.bat" ".env" >nul && goto :backup_done
-copy /y ".env" ".env.bak" >nul && set "BACKUP=1" || goto :fail
-:backup_done
+rem Only reached without a .env - never overwrite one
+if exist ".env" goto :start
 > ".env" (
     echo(# Created by start.bat. Get a token: log in in the browser, press F12,
     echo(# open the Console and run localStorage.getItem^('token'^)
@@ -143,7 +125,6 @@ copy /y ".env" ".env.bak" >nul && set "BACKUP=1" || goto :fail
 ) || goto :fail
 cls
 echo .env written: account 1 "!NAME_1!" goes out by boat, account 2 "!NAME_2!" works the mine.
-if defined BACKUP echo The previous .env was saved as .env.bak
 
 rem ---- Start ----
 :start

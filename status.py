@@ -367,6 +367,22 @@ def _enable_vt():
         return False
 
 
+def no_quick_edit():
+    """Windows console: switch off QuickEdit. With it on, one click into the window selects text and freezes every
+    write to the console – all accounts stop until Esc / Enter is pressed."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)   # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            k.SetConsoleMode(h, (mode.value & ~0x0040) | 0x0080)   # - ENABLE_QUICK_EDIT_MODE, + ENABLE_EXTENDED_FLAGS
+    except Exception:
+        pass
+
+
 def can_draw():
     return sys.stdout.isatty() and _enable_vt()
 

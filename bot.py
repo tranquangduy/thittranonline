@@ -447,6 +447,7 @@ def main():
     else:
         env_file = os.path.join(here, ".env")
     load_dotenv(env_file)
+    status.no_quick_edit()   # Windows: a click into the console must not freeze the bots
     env_name = os.path.basename(env_file)
 
     plain = "--plain" in argv   # fleet: scrolling log instead of the status table
