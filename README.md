@@ -80,7 +80,7 @@ Start:
 .venv/bin/python bot.py fleet boat --ground xakhoi --keep --trips 0 --refill-to 30
 ```
 
-Account 1 uses the default mode `boat` with the options from the command line: after every trip it packs the kept fish and eats Khay cá tươi. Account 2 runs with its own `TT_ARGS_2` because of `TT_MODE_2=cage`. The default command-line options only apply to accounts in the default mode. If an account with a different mode has no `TT_ARGS_<n>`, it starts with the defaults (for `cage`: your own Lồng bè, 4 Lứa Tôm hùm). `TT_STALL_<n>` and `TT_STALL_PRICES_<n>` append `--stall` and `--stall-prices` to the account's options, whatever its mode. If a `TT_TOKEN_<n>` is empty or commented out, the account is skipped. A token that appears twice is skipped as well, so an account doesn't kick itself out.
+Account 1 uses the default mode `boat` with the options from the command line: after every trip it packs the kept fish and eats Khay cá tươi. Account 2 runs with its own `TT_ARGS_2` because of `TT_MODE_2=cage`. The default command-line options only apply to accounts in the default mode. If an account with a different mode has no `TT_ARGS_<n>`, it starts with the defaults (for `cage`: your own Lồng bè, 4 Lứa Tôm hùm). `TT_STALL_<n>`, `TT_STALL_PRICES_<n>`, `TT_STALL_AUTO_PRICE_<n>=1` and `TT_STALL_PRICE_RANGE_<n>` append `--stall`, `--stall-prices`, `--stall-auto-price` and `--stall-price-range` to the account's options, whatever its mode. If a `TT_TOKEN_<n>` is empty or commented out, the account is skipped. A token that appears twice is skipped as well, so an account doesn't kick itself out.
 
 To have account 2 only sell at the Sạp, without Lồng bè (the account must be in the same area as the Sạp, i.e. in Bình Minh for C1):
 
@@ -277,7 +277,7 @@ What happens when:
 |---|---|---|
 | Renew (`stall:renew`) | from 1.9 game days before expiry (server allows 2), also during the 1-day grace period; never a newbie Sạp from level 9 | remotely |
 | Open (`stall:open`) | when the Sạp is closed | remotely |
-| Prices (`stall:price`) | when a price differs from `--stall-prices` | remotely |
+| Prices (`stall:price`) | when a price differs from `--stall-prices`; with `--stall-auto-price` at most every 2 game hours per item (see below) | remotely |
 | Restock (`stall:stock`) | when an item on the Sạp is sold out or 10+ slots are free; free slots are split evenly among the items, at most 3 kinds at a time | only at the Sạp |
 | Empty the till (`stall:collect`) | on every visit, and with an extra trip from 100,000đ | only at the Sạp |
 | Re-rent (`stall:rent`) | when the Sạp is free (e.g. renewal missed), with `--stall-kind` (default `hai_san`); a newbie Sạp only up to level 8 | only at the Sạp |
@@ -294,12 +294,24 @@ Where the bot stands:
 
 **Competition:** Two Sạp in the same zone selling the same item share the customers, so two of your accounts in the same zone should sell different goods.
 
+**Price and customers:** Customers react strongly to the price. The game measures it against the market value (`ITEMS.base`: Khay cá tươi 22,000đ, Mực ống tươi 36,000đ, Hải sản đại dương 95,000đ) with `priceAttract` in `/shared/world.js`: at market value 100 % of the customers buy, at 0.75× 150 %, at 1.25× 58 %, at 1.5× 33 %, at 2× 11 %. The Sạp panel shows this as "Rẻ · rất đông khách", "Hợp lý", "Hơi đắt · ít khách" or "Quá đắt · vắng khách". Customers who find it too expensive don't wait, they are lost. A high price only pays off when the goods are scarce; when goods pile up in the inventory, it costs money.
+
+**Automatic prices** (`--stall-auto-price`, `.env`: `TT_STALL_AUTO_PRICE_<n>=1`): The bot sets the prices itself from the supply (on the Sạp + in the inventory) and the game hours:
+- Every check (every 2 game hours) it counts what sold since the last check and learns per item how many buyers the Sạp gets. The model comes from the game code: buyers ∝ the zone's demand by hour (`stallDemand` in `/shared/stalls.js`, e.g. Chợ cảng for seafood 2.1 before 10:00, 1.8 from 15:00 to 19:00, else 1.1) × `priceAttract`. Competing Sạp and standing at the Sạp are included in what it learns (last 2 game days).
+- Then it picks the price that sells the current supply within the next `--stall-cover` market hours (default 17 = one market day). A lot of goods → cheaper, little → dearer. Since the hour only changes the number of customers, one price for all hours earns the most for a given amount of goods; rush hours sell more by themselves. The hours matter for how much can still be sold before closing and the next morning.
+- Limits: inside `--stall-price-range` (default 0.8–2× market value), at most ±15 % per change, only changes of 5 % or more, at most one change per item every 2 game hours. Until it has seen 2 market hours of sales it only moves a price into the range. The log shows every change with the reason, e.g. `price Khay cá tươi 44,000đ -> 37,500đ (1.70× market value · 104 to sell · ~133 buyers per market day at market value)`.
+- Goods in the inventory only count if the account is in the same area as the Sạp. What it learned survives a reconnect, but not a restart of `bot.py`; a restart starts again from the price on the Sạp.
+- In a simulation over 10 game days with the game's customer model, it came close to the best fixed price in every case (which you only know afterwards): with plenty of Khay about 8× the revenue of 50,000đ fixed, with scarce Hải sản about 1.7× the revenue of 95,000đ fixed.
+
 **Goods:** Which goods, in which order and at which price is set in `--stall-prices`. `40k` works too. The lobster account only gets Hải sản đại dương from its Tôm hùm with `--pack hai_san_cao_cap`. Khay cá tươi and Mực ống tươi only come from fishing. If a Sạp is configured, the food fallback `any` doesn't eat the Sạp goods. Khay cá tươi still stays the first food as long as it is listed in `--food`.
 
 | Option | Meaning |
 |---|---|
 | `--stall ID` | Sạp ID or `auto` (= your own). Off if not given; `auto` in `stall` mode |
-| `--stall-prices LIST` | Default `ca_tuoi=28000,muc_tuoi=40000,hai_san_cao_cap=110000` |
+| `--stall-prices LIST` | Default `ca_tuoi=28000,muc_tuoi=40000,hai_san_cao_cap=110000`. With `--stall-auto-price` only the goods and their order count |
+| `--stall-auto-price` | Set the prices automatically (see below). `.env`: `TT_STALL_AUTO_PRICE_<n>=1` |
+| `--stall-price-range MIN-MAX` | Auto prices as multiples of the market value, default `0.8-2.0`. `.env`: `TT_STALL_PRICE_RANGE_<n>` |
+| `--stall-cover HOURS` | Auto prices aim to sell the current supply within this many market hours, default `17` (one market day 5:00–22:00) |
 | `--stall-kind` | `hai_san` (default), `an_uong`, `tap_hoa`, `hoa_cay`; only for re-renting |
 | `--no-stall-renew` / `--no-stall-rent` | Don't renew / don't re-rent a Sạp that has become free |
 

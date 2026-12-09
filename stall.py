@@ -20,6 +20,9 @@ Values (STALL): rent 70,000đ (Hải Ngọc 60,000đ, Lâm Sơn 55,000đ) for 7 
   Two Sạp in the same zone selling the same item share the customers.
 Newbie Sạp (/shared/newbie.js NEWBIE): C3, P3, V3, M2 can only be rented up to level 8, at half rent (35,000đ).
   From level 9 the account "graduates": the current lease runs out but can't be renewed.
+Customers (/shared/stalls.js stallDemand, /shared/world.js priceAttract): per game hour ∝ the zone's demand factor
+  for the kind of Sạp at that hour × the price factor (1 at market value ITEMS.base, 2 at half price,
+  0.33 at 1.5×, 0.11 at 2×). --stall-auto-price learns the rest from the sales and sets the prices (PriceTuner).
 """
 import math
 import time
@@ -47,6 +50,26 @@ KINDS = {
 }
 ITEM_NAMES = {"ca_tuoi": "Khay cá tươi", "muc_tuoi": "Mực ống tươi", "hai_san_cao_cap": "Hải sản đại dương"}
 DEFAULT_PRICES = "ca_tuoi=28000,muc_tuoi=40000,hai_san_cao_cap=110000"
+
+# ---------- Automatic prices (--stall-auto-price) ----------
+# Market value (/shared/world.js ITEMS[id].base): the Sạp panel's price label and the customers' price
+# sensitivity (priceAttract) are measured against it.
+BASE_PRICES = {
+    "ca_phe": 12000, "banh_mi": 15000, "nuoc_ngot": 10000, "tra_sua": 25000, "com_tam": 30000,
+    "trai_cay": 40000, "rau_cu": 18000, "bap": 10000, "ca_chua": 16000, "bi_do": 28000, "dua_hau": 35000,
+    "ca_tuoi": 22000, "muc_tuoi": 36000, "hai_san_cao_cap": 95000,
+    "hoa_tuoi": 50000, "hoa_sen": 30000, "chau_cay": 90000, "thao_moc": 14000,
+}
+OPEN_HOURS = (5, 22)       # STALL.HOURS: customers buy from 5:00 to 22:00
+PRICE_STEP = 500           # price step of the Sạp panel (minimum 1,000đ)
+DEFAULT_PRICE_RANGE = "0.8-2.0"   # auto prices stay between 0.8× and 2× the market value
+DEFAULT_COVER = 17.0       # sell the current supply within this many market hours (17 = one market day)
+MAX_MOVE = 0.15            # change a price by at most 15 % per adjustment
+DEADBAND = 0.05            # ... and only if it moves by at least 5 %
+MIN_GAP = 120              # at most one adjustment per item every 2 game hours (= 1 real minute)
+LEARN_WINDOW = 2 * DAY     # learn the number of customers from the last 2 game days
+MIN_LEARN_HOURS = 2.0      # first adjustment after this many observed market hours
+CONCERT_START, CONCERT_EVERY, CONCERT_LENGTH = 19 * 60, 10 * DAY, 1200   # /shared/world.js CONCERT (town schedule)
 
 # ---------- Sạp locations (world coordinates) ----------
 REGIONS = {  # /shared/world-map.js REGIONS
@@ -117,6 +140,203 @@ def item_name(item):
     return ITEM_NAMES.get(item, item)
 
 
+def parse_range(text):
+    """'0.8-2.0' -> (0.8, 2.0): auto prices as multiples of the market value."""
+    lo, sep, hi = str(text or "").replace(" ", "").replace(",", ".").replace(":", "-").partition("-")
+    try:
+        lo, hi = float(lo), float(hi)
+    except ValueError:
+        raise ValueError(f"Cannot parse price range '{text}' (example: 0.8-2.0 = 0.8× to 2× the market value)")
+    if not sep or not 0.5 <= lo <= hi <= 5:
+        raise ValueError(f"Price range '{text}': need 0.5 <= min <= max <= 5 (example: 0.8-2.0)")
+    return lo, hi
+
+
+# ---------- Customer model (from the game's shared code) ----------
+def price_attract(price, base):
+    """/shared/world.js priceAttract: customer factor of a price (1 at market value, up to 2 when cheap)."""
+    r = price / base
+    if r <= 1:
+        return 1 + min(1.0, (1 - r) * 2)
+    return math.exp(-(r - 1) * 2.2)
+
+
+def attract_ratio(a):
+    """Inverse of price_attract: the price / market value ratio that gives customer factor a."""
+    if a >= 2:
+        return 0.5
+    if a > 1:
+        return 1 - (a - 1) / 2
+    return 1 - math.log(max(a, 1e-9)) / 2.2
+
+
+def _concert_crowd(clock):
+    """/shared/world.js concertInfo (town schedule only): 1 during the show, 0.75 in the hour before, else 0."""
+    since = clock - CONCERT_START
+    into = since % CONCERT_EVERY
+    if since >= 0 and into < CONCERT_LENGTH:
+        return 1.0
+    return 0.75 if CONCERT_EVERY - into <= 60 else 0.0
+
+
+def stall_demand(zone, kind, clock):
+    """/shared/stalls.js stallDemand: customer factor by market zone, kind of Sạp and game hour."""
+    hour = int(clock % DAY // 60)
+    food = kind == "an_uong"
+    if zone == "hn_ca":
+        if kind == "hai_san":
+            return 2 if hour < 9 else 1.7 if 15 <= hour < 18 else 0.9
+        return 1.1 if kind == "tap_hoa" else (1.4 if hour < 9 else 0.8) if food else 0.5
+    if zone == "hn_ben":
+        if food:
+            return 1.6 if 11 <= hour < 14 else 1.4 if 16 <= hour < 19 else 0.9
+        return 1.1 if kind == "hoa_cay" else 0.8
+    if zone == "ls_dem":
+        if food:
+            return 2.2 if 18 <= hour < 22 else 1.2
+        return 0.9 if kind == "tap_hoa" else 0.6
+    if zone == "ls_xuong":
+        if food:
+            return 2 if hour < 9 else 1.6 if 11 <= hour < 13 else 0.6
+        return 1 if kind == "tap_hoa" else 0.5
+    if kind == "hoa_cay":
+        if zone == "cang":
+            return 0.5
+        if zone == "pho":
+            return 1.8 if 16 <= hour < 19 else 1.6 if 7 <= hour < 11 else 1
+        if zone == "cho":
+            return 1.3 if 5 <= hour < 10 else 0.7
+        return 0.3 + _concert_crowd(clock) * 3
+    if zone == "cang":
+        if kind == "hai_san":
+            return 2.1 if hour < 10 else 1.8 if 15 <= hour < 19 else 1.1
+        if food:
+            return 2.2 if hour < 9 else 1.6 if 11 <= hour < 13 else 0.7
+        return 0.7
+    if zone == "pho":
+        if food:
+            return 1.4 if 11 <= hour < 13 else 1
+        return 1.8 if 16 <= hour < 19 else 1.3 if hour < 9 else 1.1
+    if zone == "cho":
+        rush = 2 if 5 <= hour < 9 else 1.4 if 16 <= hour < 18 else 1.1 if 9 <= hour < 12 else 0.6
+        return rush * 1.15 if kind in ("tap_hoa", "hai_san") else rush if food else rush * 0.8
+    crowd = _concert_crowd(clock)   # "san": stadium gate
+    return 0.45 + crowd * 2.8 if food else 0.35 + crowd * 0.6
+
+
+def _market_slices(t0, t1):
+    """Split [t0, t1) (game minutes) at full hours and keep the open market hours: yields (start, minutes)."""
+    t = t0
+    while t < t1:
+        nxt = min(t1, (math.floor(t / 60) + 1) * 60)
+        if OPEN_HOURS[0] <= int(t % DAY // 60) < OPEN_HOURS[1]:
+            yield t, nxt - t
+        t = nxt
+
+
+def market_hours(t0, t1):
+    return sum(m for _, m in _market_slices(t0, t1)) / 60
+
+
+def market_demand(zone, kind, t0, t1):
+    """Customer factor summed over the open market hours in [t0, t1) (unit: market hours at factor 1)."""
+    return sum(stall_demand(zone, kind, t) * m for t, m in _market_slices(t0, t1)) / 60
+
+
+def demand_ahead(zone, kind, now, hours):
+    """Customer factor summed over the next `hours` open market hours from now."""
+    total, left, t = 0.0, hours * 60, now
+    while left > 1e-6:
+        nxt = (math.floor(t / 60) + 1) * 60
+        if OPEN_HOURS[0] <= int(t % DAY // 60) < OPEN_HOURS[1]:
+            m = min(nxt - t, left)
+            total += stall_demand(zone, kind, t) * m / 60
+            left -= m
+        t = nxt
+    return total
+
+
+class PriceTuner:
+    """Learns how many customers a Sạp gets per item and picks the price that sells the current supply
+    (on the Sạp + in the inventory) within the next `cover` market hours.
+
+    Model from the game's shared code: customers ∝ stallDemand(zone, kind, hour) × priceAttract(price).
+    The unknown factor (town size, competing Sạp, owner presence) is learned per item from the sales:
+      rate = sold / Σ(stallDemand × priceAttract) over the last 2 game days (≈ buyers per market hour
+      at market value and demand factor 1).
+    Since the hour only scales the number of customers, one price for all hours sells a given supply for the
+    most money (rush hours sell more by themselves); the hours count for how much sells in the next `cover` hours.
+    Little supply -> higher price, a pile of goods -> lower price, always inside [lo, hi] × market value."""
+
+    def __init__(self, lo, hi, cover):
+        self.lo, self.hi, self.cover = lo, hi, cover
+        self.obs = {}        # item -> [(clock, sold, exposure, market hours)]
+        self.snap = None     # (clock, {item: (qty, price)}) after the last adjustment
+        self.stocked = {}    # item -> qty the bot put on the Sạp since then
+        self.changed = {}    # item -> clock of the last price change
+
+    def note_stocked(self, item, qty):
+        self.stocked[item] = self.stocked.get(item, 0) + qty
+
+    def observe(self, zone, kind, now, stock):
+        """Book the sales since the last snapshot (stall qty drop, minus what the bot stocked meanwhile)."""
+        if self.snap and now > self.snap[0]:
+            t0, before = self.snap
+            hours = market_hours(t0, now)
+            demand = market_demand(zone, kind, t0, now)
+            for item, (q0, p0) in before.items():
+                base = BASE_PRICES.get(item)
+                if not base or not p0 or q0 <= 0 or hours <= 0:
+                    continue   # nothing on sale (goods stocked just now count from the next snapshot)
+                q1 = int((stock.get(item) or {}).get("qty") or 0)
+                sold = max(0, q0 + self.stocked.get(item, 0) - q1)
+                exposure = demand * price_attract(p0, base)
+                if sold >= q0:
+                    exposure *= 0.5   # sold out in between: assume halfway (the true rate was at least this)
+                self.obs.setdefault(item, []).append((now, sold, exposure, hours))
+        self.stocked = {}
+        for item, obs in self.obs.items():
+            self.obs[item] = [o for o in obs if o[0] >= now - LEARN_WINDOW]
+
+    def snapshot(self, now, stock):
+        self.snap = (now, {i: (int((st or {}).get("qty") or 0), int((st or {}).get("price") or 0))
+                           for i, st in stock.items()})
+
+    def rate(self, item):
+        """Learned buyers per market hour at market value and demand factor 1; None while still learning."""
+        obs = self.obs.get(item) or []
+        if sum(o[3] for o in obs) < MIN_LEARN_HOURS:
+            return None
+        return (sum(o[1] for o in obs) + 0.5) / max(sum(o[2] for o in obs), 1e-6)
+
+    def target(self, item, zone, kind, now, supply, current):
+        """-> (price, note) or None (unknown market value or nothing to sell: leave the price alone)."""
+        base = BASE_PRICES.get(item)
+        if not base or supply <= 0 or current <= 0:
+            return None
+        cur = current / base
+        rate = self.rate(item)
+        if rate is None:
+            r, note = cur, "learning"
+        else:
+            ahead = rate * demand_ahead(zone, kind, now, self.cover)   # sales in the next `cover` h at market value
+            r = attract_ratio(supply / ahead) if ahead > 0 else self.lo
+            r = min(max(r, cur * (1 - MAX_MOVE)), cur * (1 + MAX_MOVE))
+            day = rate * demand_ahead(zone, kind, now, OPEN_HOURS[1] - OPEN_HOURS[0])
+            note = f"{supply} to sell · ~{day:.0f} buyers per market day at market value"
+        r = min(max(r, self.lo), self.hi)
+        price = max(1000, int(round(r * base / PRICE_STEP)) * PRICE_STEP)
+        in_range = self.lo <= cur <= self.hi
+        if in_range and (abs(price - current) < max(PRICE_STEP, current * DEADBAND)
+                         or now - self.changed.get(item, -1e9) < MIN_GAP):
+            return current, note
+        self.changed[item] = now
+        return price, f"{price / base:.2f}× market value · {note}"
+
+
+_TUNERS = {}   # stall id -> PriceTuner; survives reconnects (a new Keeper) within the same process
+
+
 class Keeper:
     """Tends your own Sạp. tick() handles everything that works remotely; visit() walks there,
     empties the till and stocks goods. service() decides whether a trip is needed."""
@@ -128,6 +348,9 @@ class Keeper:
         if self.want in ("NONE", "OFF"):
             self.want = None
         self.prices = parse_prices(getattr(args, "stall_prices", DEFAULT_PRICES))
+        self.auto = bool(getattr(args, "stall_auto_price", False))
+        self.price_range = parse_range(getattr(args, "stall_price_range", None) or DEFAULT_PRICE_RANGE)
+        self.cover = float(getattr(args, "stall_cover", None) or DEFAULT_COVER)
         self.kind = getattr(args, "stall_kind", "hai_san")
         self.renew = getattr(args, "stall_renew", True)
         self.rent_ok = getattr(args, "stall_rent", True)
@@ -210,8 +433,14 @@ class Keeper:
             self.say_once("unknown", f"Sạp: unknown Sạp {sid} (valid: {', '.join(STALLS)}).")
             self.disabled = True
             return
-        self.say_once(("start", sid), f"Sạp {sid} ({REGION_NAMES[STALLS[sid]['region']]}) · prices: "
-                      + ", ".join(f"{item_name(i)} {p:,}đ" for i, p in self.prices))
+        if self.auto:
+            self.say_once(("start", sid), f"Sạp {sid} ({REGION_NAMES[STALLS[sid]['region']]}) · goods: "
+                          + ", ".join(item_name(i) for i, _ in self.prices)
+                          + f" · auto prices {self.price_range[0]:g}–{self.price_range[1]:g}× market value, "
+                            f"supply sold within {self.cover:g} market hours")
+        else:
+            self.say_once(("start", sid), f"Sạp {sid} ({REGION_NAMES[STALLS[sid]['region']]}) · prices: "
+                          + ", ".join(f"{item_name(i)} {p:,}đ" for i, p in self.prices))
         v = self.refresh()
         if not v:
             return
@@ -254,12 +483,45 @@ class Keeper:
         self.set_prices()
 
     def set_prices(self):
+        if self.auto:
+            return self.auto_prices()
         sid = self.sid()
         for item, price in self.wanted_items():
             st = self.stock().get(item)
             if st is not None and st.get("price") != price:
                 if self._apply(self.c.act("stall:price", stall=sid, item=item, price=price)):
                     self.c.log(f"Sạp {sid}: price {item_name(item)} -> {price:,}đ")
+
+    def tuner(self, sid):
+        t = _TUNERS.get(sid)
+        if t is None:
+            t = _TUNERS[sid] = PriceTuner(*self.price_range, self.cover)
+        t.lo, t.hi, t.cover = *self.price_range, self.cover
+        return t
+
+    def auto_prices(self):
+        """--stall-auto-price: book the sales since the last check, then price every item so that what is on
+        the Sạp + in the inventory sells within the next --stall-cover market hours (see PriceTuner)."""
+        sid, v, now = self.sid(), self.view or {}, self.c.clock_now()
+        if not sid or not v.get("own") or now is None:
+            return
+        zone, kind = v.get("zone") or STALLS[sid]["zone"], v.get("kind") or self.kind
+        t = self.tuner(sid)
+        t.observe(zone, kind, now, self.stock())
+        for item, configured in self.wanted_items():
+            st = self.stock().get(item)
+            if st is None:
+                continue
+            current = int(st.get("price") or configured)
+            # goods in the inventory only count if the bot can bring them here (same area)
+            supply = int(st.get("qty") or 0) + (self.c.inv(item) if self.reachable() else 0)
+            res = t.target(item, zone, kind, now, supply, current)
+            if res is None or res[0] == current:
+                continue
+            price, note = res
+            if self._apply(self.c.act("stall:price", stall=sid, item=item, price=price)):
+                self.c.log(f"Sạp {sid}: price {item_name(item)} {current:,}đ -> {price:,}đ ({note})")
+        t.snapshot(now, self.stock())
 
     # ---------- Stocking ----------
     def fill_plan(self):
@@ -337,6 +599,8 @@ class Keeper:
         for item, qty in self.fill_plan().items():
             if self._apply(self.c.act("stall:stock", stall=sid, item=item, qty=qty)):
                 self.stats["stocked"][item] = self.stats["stocked"].get(item, 0) + qty
+                if self.auto:
+                    self.tuner(sid).note_stocked(item, qty)
                 st = self.stock().get(item) or {}
                 self.c.log(f"Sạp {sid}: stocked {qty}× {item_name(item)} ({st.get('qty', '?')} on the Sạp, "
                            f"{self.c.inv(item)} left in inventory) · total {self.total()}/{CAPACITY}")
@@ -371,7 +635,12 @@ class Keeper:
         if not self.want:
             return None
         st = ", ".join(f"{n}× {item_name(i)}" for i, n in self.stats["stocked"].items()) or "nothing"
-        return (f"Sạp: stocked {st} · till emptied {self.stats['till']:,}đ · renewed {self.stats['renewals']}×")
+        out = f"Sạp: stocked {st} · till emptied {self.stats['till']:,}đ · renewed {self.stats['renewals']}×"
+        if self.auto and self.view:
+            prices = ", ".join(f"{item_name(i)} {int(s.get('price') or 0):,}đ" for i, s in self.stock().items()
+                               if s and s.get("price"))
+            out += f" · last prices: {prices or '-'}"
+        return out
 
 
 def run(c, args):

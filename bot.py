@@ -74,6 +74,18 @@ def prices_arg(value):
     return value
 
 
+def range_arg(value):
+    try:
+        stall.parse_range(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+    return value
+
+
+def is_on(value):
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def build_parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--url", default=os.environ.get("TT_URL", "https://thitranonline.com"))
@@ -98,7 +110,16 @@ def build_parser():
                         help="tend a Sạp chợ on the side: ID (e.g. C1, HN_C1) or auto (= your own). "
                              "Default: off (in stall mode: auto)")
     common.add_argument("--stall-prices", default=stall.DEFAULT_PRICES, type=prices_arg,
-                        help="goods and prices for the Sạp, order = priority (default %(default)s; 40k works too)")
+                        help="goods and prices for the Sạp, order = priority (default %(default)s; 40k works too). "
+                             "With --stall-auto-price only the goods and their order count")
+    common.add_argument("--stall-auto-price", action="store_true",
+                        help="set the Sạp prices automatically from the stock (Sạp + inventory), the game hours "
+                             "and the learned number of customers: a pile of goods -> cheaper, little -> dearer")
+    common.add_argument("--stall-price-range", default=stall.DEFAULT_PRICE_RANGE, type=range_arg, metavar="MIN-MAX",
+                        help="auto prices as multiples of the market value (default %(default)s)")
+    common.add_argument("--stall-cover", type=float, default=stall.DEFAULT_COVER, metavar="HOURS",
+                        help="auto prices aim to sell the current supply within this many market hours "
+                             "(default %(default)g = one market day 5:00–22:00)")
     common.add_argument("--stall-kind", default="hai_san", choices=list(stall.KINDS),
                         help="type of Sạp, in case the bot has to rent a new one (default hai_san)")
     common.add_argument("--no-stall-renew", dest="stall_renew", action="store_false",
@@ -266,11 +287,16 @@ def collect_accounts(default_mode, default_args):
             # The default command-line options only fit the default mode
             # (e.g. cage has no --ground) – otherwise start without options.
             args = default_args if mode == default_mode else ""
-        # Sạp chợ per account: TT_STALL_<n>=C1, TT_STALL_PRICES_<n>=ca_tuoi=28000,…
+        # Sạp chợ per account: TT_STALL_<n>=C1, TT_STALL_PRICES_<n>=ca_tuoi=28000,…,
+        # TT_STALL_AUTO_PRICE_<n>=1, TT_STALL_PRICE_RANGE_<n>=0.8-2.0
         if os.environ.get(f"TT_STALL_{n}"):
             args += " --stall " + shlex.quote(os.environ[f"TT_STALL_{n}"])
         if os.environ.get(f"TT_STALL_PRICES_{n}"):
             args += " --stall-prices " + shlex.quote(os.environ[f"TT_STALL_PRICES_{n}"])
+        if is_on(os.environ.get(f"TT_STALL_AUTO_PRICE_{n}")):
+            args += " --stall-auto-price"
+        if os.environ.get(f"TT_STALL_PRICE_RANGE_{n}"):
+            args += " --stall-price-range " + shlex.quote(os.environ[f"TT_STALL_PRICE_RANGE_{n}"])
         accounts.append({
             "token": token,
             "label": os.environ.get(f"TT_LABEL_{n}", f"acc{n}"),
