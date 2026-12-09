@@ -116,7 +116,7 @@ def build_parser():
                         help="set the Sạp prices automatically from the stock (Sạp + inventory), the game hours "
                              "and the learned number of customers: a pile of goods -> cheaper, little -> dearer")
     common.add_argument("--stall-price-range", default=stall.DEFAULT_PRICE_RANGE, type=range_arg, metavar="MIN-MAX",
-                        help="auto prices as multiples of the market value (default %(default)s)")
+                        help="auto prices as multiples of the market value (default %(default)s; min >= 1, never below market value)")
     common.add_argument("--stall-cover", type=float, default=stall.DEFAULT_COVER, metavar="HOURS",
                         help="auto prices aim to sell the current supply within this many market hours "
                              "(default %(default)g = one market day 5:00–22:00)")
@@ -288,7 +288,7 @@ def collect_accounts(default_mode, default_args):
             # (e.g. cage has no --ground) – otherwise start without options.
             args = default_args if mode == default_mode else ""
         # Sạp chợ per account: TT_STALL_<n>=C1, TT_STALL_PRICES_<n>=ca_tuoi=28000,…,
-        # TT_STALL_AUTO_PRICE_<n>=1, TT_STALL_PRICE_RANGE_<n>=0.8-2.0
+        # TT_STALL_AUTO_PRICE_<n>=1, TT_STALL_PRICE_RANGE_<n>=1.0-2.0
         if os.environ.get(f"TT_STALL_{n}"):
             args += " --stall " + shlex.quote(os.environ[f"TT_STALL_{n}"])
         if os.environ.get(f"TT_STALL_PRICES_{n}"):

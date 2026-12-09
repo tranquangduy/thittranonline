@@ -62,7 +62,8 @@ BASE_PRICES = {
 }
 OPEN_HOURS = (5, 22)       # STALL.HOURS: customers buy from 5:00 to 22:00
 PRICE_STEP = 500           # price step of the Sạp panel (minimum 1,000đ)
-DEFAULT_PRICE_RANGE = "0.8-2.0"   # auto prices stay between 0.8× and 2× the market value
+MIN_PRICE_FACTOR = 1.0     # auto prices never go below the market value (hard floor, not configurable lower)
+DEFAULT_PRICE_RANGE = "1.0-2.0"   # auto prices stay between 1× and 2× the market value
 DEFAULT_COVER = 17.0       # sell the current supply within this many market hours (17 = one market day)
 MAX_MOVE = 0.15            # change a price by at most 15 % per adjustment
 DEADBAND = 0.05            # ... and only if it moves by at least 5 %
@@ -141,14 +142,15 @@ def item_name(item):
 
 
 def parse_range(text):
-    """'0.8-2.0' -> (0.8, 2.0): auto prices as multiples of the market value."""
+    """'1.0-2.0' -> (1.0, 2.0): auto prices as multiples of the market value (min >= MIN_PRICE_FACTOR)."""
     lo, sep, hi = str(text or "").replace(" ", "").replace(",", ".").replace(":", "-").partition("-")
     try:
         lo, hi = float(lo), float(hi)
     except ValueError:
-        raise ValueError(f"Cannot parse price range '{text}' (example: 0.8-2.0 = 0.8× to 2× the market value)")
-    if not sep or not 0.5 <= lo <= hi <= 5:
-        raise ValueError(f"Price range '{text}': need 0.5 <= min <= max <= 5 (example: 0.8-2.0)")
+        raise ValueError(f"Cannot parse price range '{text}' (example: 1.0-2.0 = 1× to 2× the market value)")
+    if not sep or not MIN_PRICE_FACTOR <= lo <= hi <= 5:
+        raise ValueError(f"Price range '{text}': need {MIN_PRICE_FACTOR:g} <= min <= max <= 5 "
+                         f"(never below the market value; example: 1.0-2.0)")
     return lo, hi
 
 
@@ -324,9 +326,13 @@ class PriceTuner:
             r = min(max(r, cur * (1 - MAX_MOVE)), cur * (1 + MAX_MOVE))
             day = rate * demand_ahead(zone, kind, now, OPEN_HOURS[1] - OPEN_HOURS[0])
             note = f"{supply} to sell · ~{day:.0f} buyers per market day at market value"
-        r = min(max(r, self.lo), self.hi)
-        price = max(1000, int(round(r * base / PRICE_STEP)) * PRICE_STEP)
-        in_range = self.lo <= cur <= self.hi
+        lo = max(self.lo, MIN_PRICE_FACTOR)
+        r = min(max(r, lo), self.hi)
+        price = int(round(r * base / PRICE_STEP)) * PRICE_STEP
+        # Rounding to the panel's 500đ step must never push the price below the floor
+        floor = max(1000, math.ceil(lo * base / PRICE_STEP) * PRICE_STEP)
+        price = max(price, floor)
+        in_range = lo <= cur <= self.hi
         if in_range and (abs(price - current) < max(PRICE_STEP, current * DEADBAND)
                          or now - self.changed.get(item, -1e9) < MIN_GAP):
             return current, note
