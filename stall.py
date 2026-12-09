@@ -12,9 +12,14 @@ Protocol (from /js/panels.js openStall…, /shared/stalls.js):
   stall:stock   {stall, item, qty}    only at the Sạp: qty > 0 stocks from the inventory (< 0 = back into the bag)
   stall:collect {stall}               only at the Sạp: empty the till
   stall:rent    {stall, kind}         only at the Sạp, 1 Sạp per person
+  stall:release {stall}               only at the Sạp: give it back (goods back into the bag, till into the wallet,
+                                      no refund for the rest of the lease) – not used by the bot
 Values (STALL): rent 70,000đ (Hải Ngọc 60,000đ, Lâm Sơn 55,000đ) for 7 game days, renewable from 2 days before expiry,
   grace period 1 day, CAPACITY 40 items in total, SLOTS 3 kinds of goods at once, sales 5:00–22:00
   (customers buy while you are offline too). If the owner stands ≤ 5 m away, 1.5× as many customers come.
+  Two Sạp in the same zone selling the same item share the customers.
+Newbie Sạp (/shared/newbie.js NEWBIE): C3, P3, V3, M2 can only be rented up to level 8, at half rent (35,000đ).
+  From level 9 the account "graduates": the current lease runs out but can't be renewed.
 """
 import math
 import time
@@ -30,6 +35,9 @@ PRESENCE_DIST = 5.0
 WALK_SPEED = 4.0
 CHECK_EVERY = 60.0    # seconds between two stall:view calls (renew, open, prices)
 TILL_TRIP = 100_000   # from this much money in the till, an extra trip to the Sạp is worth it (boat/pier)
+NEWBIE_STALLS = {"C3", "P3", "V3", "M2"}   # one per Bình Minh market zone, level <= 8 only
+NEWBIE_MAX_LEVEL = 8
+NEWBIE_RENT = 35000   # round(STALL.RENT 70,000 * NEWBIE.RENT_RATE 0.5)
 
 KINDS = {
     "an_uong": ("ca_phe", "banh_mi", "nuoc_ngot", "tra_sua", "com_tam"),
@@ -61,7 +69,9 @@ def _stalls():
 
     def add(sid, zone, x, z, ry, region, rent):
         s, c = round(math.sin(ry)), round(math.cos(ry))
-        out[sid] = {"zone": zone, "x": x, "z": z, "front": (x + s * reach, z + c * reach), "region": region, "rent": rent}
+        newbie = sid in NEWBIE_STALLS
+        out[sid] = {"zone": zone, "x": x, "z": z, "front": (x + s * reach, z + c * reach), "region": region,
+                    "rent": NEWBIE_RENT if newbie else rent, "newbie": newbie}
 
     # C1-C3: moved 3 m back to the new Đường Cảng sidewalk edge (server "đợt 4b", z -55.6 -> -58.6)
     for sid, zone, x, z, ry in (("C1", "cang", 18, -58.6, 0), ("C2", "cang", 23.5, -58.6, 0), ("C3", "cang", 13.0, -58.6, 0),
@@ -148,6 +158,13 @@ class Keeper:
         s = self.info()
         return bool(s) and self.c.x is not None and region_of(self.c.x, self.c.z) == s["region"]
 
+    def level(self):
+        return int(((self.c.you or {}).get("lvl") or {}).get("level") or 1)
+
+    def newbie_blocked(self, sid):
+        """True if sid is a newbie Sạp and this account is above level 8 (can't rent or renew it)."""
+        return sid in NEWBIE_STALLS and self.level() > NEWBIE_MAX_LEVEL
+
     def at_stall(self, tol=1.5):
         s = self.info()
         return bool(s) and self.c.x is not None and math.hypot(s["front"][0] - self.c.x, s["front"][1] - self.c.z) <= tol
@@ -199,7 +216,11 @@ class Keeper:
         if not v:
             return
         if v.get("empty"):
-            if self.rent_ok:
+            if self.rent_ok and self.newbie_blocked(sid):
+                self.say_once(("newbie", sid), f"Sạp {sid} is a newbie Sạp (level <= {NEWBIE_MAX_LEVEL} only) and this "
+                                               f"account is level {self.level()} – pick a normal Sạp with --stall / TT_STALL_<n>.")
+                self.disabled = True
+            elif self.rent_ok:
                 self.say_once(("free", sid), f"Sạp {sid} is free – the bot rents it as soon as it gets there.")
             else:
                 self.say_once(("free", sid), f"Sạp {sid} is not (or no longer) rented. (without --no-stall-rent the bot rents it)")
@@ -215,7 +236,12 @@ class Keeper:
         if left is None and self.c.clock_now() is not None:
             left = (v.get("until") or 0) - self.c.clock_now()
         rent = STALLS[sid]["rent"]
-        if self.renew and lease.get("canRenew") and left is not None and left <= RENEW_AT * DAY:
+        if self.renew and self.newbie_blocked(sid):
+            days = f"{left / DAY:.1f} game days" if left is not None else "the current lease"
+            self.say_once(("graduated", v.get("until")),
+                          f"Sạp {sid} is a newbie Sạp and this account is level {self.level()}: it can't be renewed. "
+                          f"It still sells for {days} (+1 day grace) – then switch to a normal Sạp with --stall / TT_STALL_<n>.")
+        elif self.renew and lease.get("canRenew") and left is not None and left <= RENEW_AT * DAY:
             if not self._money_ok(rent):
                 self.say_once(("renew-money", v.get("until")), f"Sạp {sid}: not enough money to renew ({self.c.money():,}đ).")
             elif self._apply(self.c.act("stall:renew", stall=sid)):
@@ -288,6 +314,11 @@ class Keeper:
             return True
         if v.get("empty"):
             if not self.rent_ok:
+                return True
+            if self.newbie_blocked(sid):
+                self.say_once(("newbie", sid), f"Sạp {sid} is a newbie Sạp (level <= {NEWBIE_MAX_LEVEL} only) and this "
+                                               f"account is level {self.level()} – not renting it.")
+                self.disabled = True
                 return True
             if not self._money_ok(s["rent"]):
                 self.say_once(("rent-money", sid), f"Sạp {sid}: not enough money to rent ({self.c.money():,}đ).")

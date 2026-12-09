@@ -57,7 +57,7 @@ def ls_to_world(x, z):
 
 
 ANH_TUAN = ls_to_world(128, 55)
-TUAN_SPOT = ls_to_world(126, 57)   # 2 m in front of him, next to the mine cart rails
+TUAN_SPOT = ls_to_world(126, 55)   # 2 m in front of him; (126, 57) is now taken by the rail end-stop (ls-sites.js)
 
 # Gathering (GEM_GATHER.gem, GATHER.clay). regrow is only a fallback when the server sends no node state.
 GATHER = {
@@ -91,7 +91,7 @@ def _round1(v):
 
 def _nodes():
     out = {}
-    # Mỏm đá quý in front of the mine wall (the wall starts at x 133.5); rock radius 0.9
+    # Mỏm đá quý in front of the mine wall (the wall starts at x 134.5); rock radius 0.9
     for i, (x, z) in enumerate([(130, 40), (130, 45), (130, 50), (130, 60), (130, 65), (130, 70), (125, 43), (125, 67)]):
         out[f"G{i + 1}"] = {"id": f"G{i + 1}", "kind": "gem", "pos": ls_to_world(x, z), "half": 0.9, "gap": 1.6}
     # Gò đất sét in the clay pit, 4 columns × 3 rows, slightly shifted; collider ±0.975 (CLAY_R × 0.75)
@@ -109,7 +109,8 @@ NODES = _nodes()   # e.g. G1: pos (1130, 210) · C1: pos (1066.5, 218.6)
 # ---------- Walking around obstacles ----------
 # The server and the browser share the Lâm Sơn colliders (shared/lamson.js LAMSON_COLLIDERS). The bot walks straight
 # lines like the other modes, but around these boxes (world x1, x2, z1, z2): workshops X1–X8, the container yard,
-# the dispatch hut, the crate pile, the siding, the mine wall, the mine cart, Anh Tuấn and the spots themselves.
+# the dispatch hut, the crate pile, the siding, the mine site (wall, cart, rail end-stop, workshop, sluice, barrels,
+# spoil heaps, toilet), Cô Mến's kiosk, Anh Tuấn and the spots themselves.
 def _box(x1, x2, z1, z2):
     return x1 + LS_ORIGIN[0], x2 + LS_ORIGIN[0], z1 + LS_ORIGIN[1], z2 + LS_ORIGIN[1]
 
@@ -120,8 +121,16 @@ OBSTACLES = [
     _box(72, 84, -59, -53), _box(90, 102, -59, -53), _box(108, 120, -59, -53),
     _box(80, 92, -41, -35), _box(100, 112, -41, -35),
     _box(29, 43, -76, -66), _box(53.5, 62.5, -62, -55), _box(22, 140, -88.6, -83.4),
-    _box(133.5, 166, 36, 74),          # mine wall
-    _box(123.2, 124.8, 54.4, 55.6),    # mine cart
+    # Mine site rebuilt 08/12/2026 (shared/ls-sites.js MINE_LOOK, LS_SITE_COLLIDERS)
+    _box(134.5, 168, 34, 76),          # mine wall (incl. the portal)
+    _box(130.65, 132.15, 56.95, 58.05),   # mine cart on the rails (x 131.4)
+    _box(124.75, 125.85, 56.95, 58.05),   # rail end-stop (dot at x 125.3, r 0.55)
+    _box(136, 146, 25.5, 33),          # gem-cutting workshop
+    _box(125, 132.4, 29.1, 30.1),      # sluice under the washing shelter
+    _box(131.86, 132.54, 31.46, 32.14), _box(131.06, 131.74, 31.96, 32.64),   # two water barrels (r 0.34)
+    _box(137.5, 142.5, 75.6, 79.6), _box(143.3, 147.5, 76.25, 79.75), _box(148.3, 151.7, 75.8, 78.6),   # spoil heaps
+    _box(124.7, 127.3, 78.3, 81.7),    # mine toilet (needs.js ls_wc_mo)
+    _box(13.2, 16.4, -74.2, -69.8),    # Cô Mến's kiosk near the station (towns.js KIOSKS.lamson)
     _box(127.6, 128.4, 54.6, 55.4),    # Anh Tuấn
     *[(n["pos"][0] - n["half"], n["pos"][0] + n["half"], n["pos"][1] - n["half"], n["pos"][1] + n["half"])
       for n in NODES.values()],
@@ -172,6 +181,8 @@ def route(a, b, depth=0):
     _, r = min(hits)
     g, c = _grow(r, BODY), _grow(r, BODY + TURN)
     corners = [w for w in ((c[0], c[2]), (c[0], c[3]), (c[1], c[2]), (c[1], c[3])) if math.dist(a, w) > 0.05]
+    # a detour corner right next to another box would skip that box (see the _inside check above): avoid those
+    corners = [w for w in corners if not any(_inside(w, _grow(o, BODY)) for o in OBSTACLES)] or corners
     free = [w for w in corners if _hit(a, w, g) is None] or corners      # reachable without crossing the box
     clear = [w for w in free if _hit(w, b, g) is None]                    # ... and from there on to b
     w = min(clear or free, key=lambda w: math.dist(a, w) + math.dist(w, b))

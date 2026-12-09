@@ -212,7 +212,7 @@ Requirement: the character is already in **Ga Lâm Sơn**. The bot doesn't take 
 
 Energy is the real limit (one Nhẫn đá quý costs 11 energy all in). The bot eats from the inventory as in the other modes (see [Automatic energy refill](#automatic-energy-refill)). With nothing left to eat it digs at the pace of regeneration (1 energy per 15 s, i.e. one Đá quý every 45 s). It always keeps at least 1 energy, because working down to 0 gives the sickness Kiệt sức (double energy cost for 15 min).
 
-Walking: the bot walks straight lines like the other modes, but around the Lâm Sơn colliders (workshops, container yard, mine wall, mine cart, Anh Tuấn and the spots themselves). It stands on the side of a spot it comes from. If the server keeps resetting the position on the way (5 walks in a row), it stops and asks you to walk the character to Anh Tuấn once in the browser. A spot or a KS purchase the server rejects (e.g. Mỏm đá quý buried by a landslide) is skipped for 1 min, then 2, 4, … up to 30 min.
+Walking: the bot walks straight lines like the other modes, but around the Lâm Sơn colliders (workshops, container yard, the mine site with wall, cart, rail end-stop, gem-cutting workshop, sluice, barrels and spoil heaps, Anh Tuấn and the spots themselves). It stands on the side of a spot it comes from. If the server keeps resetting the position on the way (5 walks in a row), it stops and asks you to walk the character to Anh Tuấn once in the browser. A spot or a KS purchase the server rejects (e.g. Mỏm đá quý buried by a landslide) is skipped for 1 min, then 2, 4, … up to 30 min.
 
 ### Ruộng thuê (farm plots, Bình Minh)
 
@@ -275,12 +275,12 @@ What happens when:
 
 | What | When | Where |
 |---|---|---|
-| Renew (`stall:renew`) | from 1.9 game days before expiry (server allows 2), also during the 1-day grace period | remotely |
+| Renew (`stall:renew`) | from 1.9 game days before expiry (server allows 2), also during the 1-day grace period; never a newbie Sạp from level 9 | remotely |
 | Open (`stall:open`) | when the Sạp is closed | remotely |
 | Prices (`stall:price`) | when a price differs from `--stall-prices` | remotely |
 | Restock (`stall:stock`) | when an item on the Sạp is sold out or 10+ slots are free; free slots are split evenly among the items, at most 3 kinds at a time | only at the Sạp |
 | Empty the till (`stall:collect`) | on every visit, and with an extra trip from 100,000đ | only at the Sạp |
-| Re-rent (`stall:rent`) | when the Sạp is free (e.g. renewal missed), with `--stall-kind` (default `hai_san`) | only at the Sạp |
+| Re-rent (`stall:rent`) | when the Sạp is free (e.g. renewal missed), with `--stall-kind` (default `hai_san`); a newbie Sạp only up to level 8 | only at the Sạp |
 
 Where the bot stands:
 - `stall`: always at the Sạp. If the owner stands within 5 m of it, 1.5× as many customers come.
@@ -289,6 +289,10 @@ Where the bot stands:
 - `pier`: between two casts if needed, then back to the fishing spot.
 
 **Areas:** The bot can only walk within the same area. Bình Minh (C1–C3 Chợ cảng, P1–P3 Phố Thương Mại, V1–V3 sân vận động, M1–M2 Chợ Đầu Mối), Đảo Hải Ngọc (HN_C1–HN_C3 Chợ Cá, about 80 m from LB5, HN_C4–HN_C6 Chợ Du lịch bến phà) and Lâm Sơn (LS_C1–LS_C6) are separated by ferry or train, which the bot doesn't take. If the Sạp is in a different area from the account, only renewing, opening and prices run. The log reports this once.
+
+**Newbie Sạp:** C3, P3, V3 and M2 (one per Bình Minh market zone) can only be rented up to level 8, at half rent (35,000đ). From level 9 the account "graduates": the current lease runs out but can't be renewed. The bot doesn't rent a newbie Sạp above level 8, stops renewing it from level 9 and logs once how long it still sells; then pick a normal Sạp with `--stall` / `TT_STALL_<n>`.
+
+**Competition:** Two Sạp in the same zone selling the same item share the customers, so two of your accounts in the same zone should sell different goods.
 
 **Goods:** Which goods, in which order and at which price is set in `--stall-prices`. `40k` works too. The lobster account only gets Hải sản đại dương from its Tôm hùm with `--pack hai_san_cao_cap`. Khay cá tươi and Mực ống tươi only come from fishing. If a Sạp is configured, the food fallback `any` doesn't eat the Sạp goods. Khay cá tươi still stays the first food as long as it is listed in `--food`.
 
@@ -403,12 +407,14 @@ State: `you.permits.KS = {until}`, `you.mats` (`da_quy_tho`, `kim_cuong_tho`, `d
 | Action | Payload | Notes |
 |---|---|---|
 | `stall:view` | `{stall}` | Response `{stall: {id, kind, name, own, empty, open, stock: {item: {qty, price}}, till, lease: {status, left, canRenew}, until}}` |
-| `stall:renew` | `{stall}` | remotely, from 2 game days before expiry or during the grace period; 70,000đ (Hải Ngọc 60,000đ, Lâm Sơn 55,000đ) for 7 game days |
+| `stall:renew` | `{stall}` | remotely, from 2 game days before expiry or during the grace period; 70,000đ (Hải Ngọc 60,000đ, Lâm Sơn 55,000đ, newbie Sạp C3/P3/V3/M2 35,000đ and only up to level 8) for 7 game days |
 | `stall:open` | `{stall, open}` | remotely |
 | `stall:price` | `{stall, item, price}` | remotely |
 | `stall:stock` | `{stall, item, qty}` | at the Sạp; `qty < 0` moves goods back to the inventory. At most 40 items, 3 kinds |
 | `stall:collect` | `{stall}` | at the Sạp, empties the till |
 | `stall:rent` | `{stall, kind}` | at the Sạp, 1 Sạp per person |
+| `stall:release` | `{stall}` | at the Sạp: give it back; goods go back into the bag, the till into the wallet, no refund for the rest of the lease (not used by the bot) |
+| `stall:config` | `{stall, kind}` or `{stall, name}` | change the kind (only when the Sạp is empty) or the name (not used by the bot) |
 
 Standing spot in front of the counter: 2 m in front of the Sạp center, e.g. C1 (18, −56.6), HN_C1 (266, −311). `you.stall` is the ID of your own Sạp.
 
@@ -449,3 +455,11 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 | `farm.py` | Ruộng thuê flow (rent/renew a plot, plant, water, harvest the 6 beds) |
 | `packing.py` | Packing fish (`fish:pack`) and eating (Khay cá tươi) |
 | `stall.py` | Managing the Sạp chợ (`stall` mode and `--stall` in the other modes) |
+
+
+Sạp	Faktor für Hải sản	Ø 5–22 Uhr
+C1–C3 Chợ cảng	2,1 bis 10 Uhr · 1,8 von 15–19 Uhr · sonst 1,1	~1,56
+HN_C1–C3 Chợ Cá (Hải Ngọc)	2,0 bis 9 Uhr · 1,7 von 15–18 Uhr · sonst 0,9	~1,30
+M1–M2 Chợ Đầu Mối	2,3 von 5–9 Uhr · 1,6 von 16–18 Uhr · mittags/abends 0,7	~1,28
+P1–P3 Phố Thương Mại	1,3 morgens · 1,8 von 16–19 Uhr · sonst 1,1	~1,27
+V1–V3 Sân vận động	0,35 (nur während eines Konzerts bis 0,95)	~0,35–0,5

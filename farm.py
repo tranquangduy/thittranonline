@@ -8,7 +8,7 @@ Protocol (from /js/panels.js openFarmPlot / renderFarmModal, /shared/farming.js,
                                                    greenhouse, beds: [ {crop, plantedAt, readyAt, watered} | null ]}}
   farm:rent    {plot}                  on site; one plot per person, costs plotRent
   farm:renew   {plot}                  extend the lease by 7 game days (from 2 days before expiry / during grace)
-  farm:plant   {plot, crop, all:true}  plant every empty bed with <crop>   (or {plot, crop, bed: idx})
+  farm:plant   {plot, crop, all:true}  plant every empty bed with <crop>   (or {plot, crop, bed: idx}); not during grace
   farm:water   {plot, all:true}        water every unwatered growing bed    (or {plot, bed: idx})
   farm:harvest {plot, all:true}        harvest every ripe bed into the bag   (or {plot, bed: idx})
 Values (FARMING / NEWBIE): rent 80,000đ / 7 game days; the back row A9-A12 is reserved for level <= 8 at
@@ -59,7 +59,8 @@ def _plots():
     """A1-A12 in world coordinates (the farm is in Bình Minh, so local == world).
     /shared/farming.js: 3 rows x 4 cols, numbered left to right, row 1 nearest the avenue.
     The standing spot is the plot front: (x, z - PLOT_D/2 - 1.0) = (x, z - 5.0)."""
-    cols = [-129.4, -123.0, -116.6, -110.2]
+    cols = [-198.4, -192.0, -185.6, -179.2]   # FARM_COLS; "Đợt 4c" (07/12/2026) moved the whole farm 69 m west
+
     rows = [14.2, 26.2, 38.2]
     out = {}
     for r, z in enumerate(rows):
@@ -301,6 +302,12 @@ class Farmer:
 
     def plant(self):
         if not self.crops:
+            return
+        # farmLease: left <= 0 is the 1-day grace period - the server refuses farm:plant then
+        until, clock = (self.view or {}).get("until"), self.c.clock_now()
+        if not (self.view or {}).get("owned") and until is not None and clock is not None and until <= clock:
+            self.say_once(("grace", int(until)), f"Farm {self.pid}: lease expired (1-day grace) - "
+                                                 f"no planting until it is renewed.")
             return
         beds = self.beds()
         empties = [i for i, b in enumerate(beds) if b["status"] == "empty"]
