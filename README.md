@@ -56,7 +56,37 @@ Then start them all in parallel with a default mode:
 python bot.py fleet boat --ground xakhoi --keep --trips 0 --refill-to 30
 ```
 
-Each account runs in its own thread, gets its own name in the log (`[acc1]`, `[acc2]`, …) and does the same thing. **Ctrl+C** stops all of them cleanly (they finish the current trip and sell).
+Each account runs in its own thread and does the same thing. **Ctrl+C** stops all of them cleanly (they finish the current trip and sell).
+
+**Status table.** Instead of a scrolling log, the fleet shows a live table, redrawn every 2 seconds, with one block per account:
+
+```
+thitran-bot · 6 account(s) · running 1h12 · game day 11, 14:32 · money 5,419,000đ (+95k, +79k/h)
+Account  │ State                  │ En  │ Money  (since start) │ Goods                           │ Sold / done
+GaCon    │ at Sạp C1 · open (4m)  │ 100 │ 1,326,000đ +86k      │ Sạp C1: Khay 27 · Mực 12 · bag… │ sold 14 · 120k
+         └ 14:02:11 Sạp C1: stocked 10× Khay cá tươi (27 on the Sạp, 30 left in inventory) · total 39/40
+MeoCon   │ fishing · hold 12/20   │ 64  │ 365,000đ +55k        │ hold 12/20 · basket 9 · Khay 25 │ 3 trips · 41 fish · 1× to HeoCon
+         └ 14:05:40 -> +4 catch · hold 12/20 · value ~180,000 đ
+Biene    │ walking to Cô Hương    │ 49  │ 128,000đ -36k        │ Sáp 97/150 · Mật ong 15         │ +97 Sáp · 12 bottled
+         └ 14:05:52 Blocked on the way to Cô Hương (Hợp tác xã) at (1039.3, 261.5) – trying a way around.
+Warnings
+14:03:20 Tieu Kê: Handover to GaCon postponed: GaCon has only 4,000đ cash (needs 10,000đ).
+```
+
+| Column | Content |
+|---|---|
+| State | What the account is doing right now and for how long (at the Sạp, fishing, sailing back, handover, waiting for energy, reconnecting, paused because someone logged in …) |
+| En | Energy |
+| Money | Cash now and the change since the start (header: all accounts together, also per hour) |
+| Goods | Depending on the mode: hold and fish basket, packed goods, Sạp stock and what is left in the bag, Sáp / Mật ong, gems and rings, harvest |
+| Sold / done | Sạp: units sold and money taken since the start; plus trips and fish, handovers (given / received), bottles, rings, harvests |
+| └ line | The latest log line of the account, with its time |
+
+Below the table: the last warnings of all accounts (rejections, blocked ways, too little money, lost connections, sold out …).
+
+The full log is still written, every line with date and time: `logs/<account>.log` per account and `logs/fleet.log` for all accounts together (rotated to `*.1` at 5 MB; `logs/` is not committed). When the fleet stops, the last table and every account's end summary are printed in the normal terminal.
+
+`--plain` (anywhere on the command line, e.g. `python bot.py fleet boat … --plain`) keeps the old scrolling log with the account name in front of every line. The fleet also falls back to it when the output is not a terminal (e.g. redirected into a file). Single-account runs (`python bot.py boat …`) always scroll.
 
 **Something different per account:** override it in `.env` with `TT_MODE_<n>` and `TT_ARGS_<n>`. Example: account 1 goes out by boat, account 2 farms Tôm hùm in Lồng bè LB5.
 
@@ -543,7 +573,8 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 |---|---|
 | `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm`, `bee` and `fleet`; `--env FILE` reads the accounts from another file |
 | `start.bat` | Windows start wizard: asks for 2 accounts (boat + mine), writes `.env`, starts the fleet |
-| `tt_client.py` | Connection, `act()`, movement, game state |
+| `tt_client.py` | Connection, `act()`, movement, game state, `log()` / `report()` |
+| `status.py` | Fleet status table (one block per account), log files in `logs/`, warnings |
 | `pier.py` | Pier fishing flow |
 | `boat.py` | Boat fishing flow |
 | `cage.py` | Lồng bè flow (put in, harvest, renew) |

@@ -167,9 +167,13 @@ def _receive(c, p, n):
             return "the fisher offers cash instead of goods"
         return None
 
+    c.report(f"receiving goods from {p['fisher']}")
     done, reason = _trade(c, [], pay, check)
     if done:
         c.log(f"Handover from {p['fisher']} received – paid {pay:,}đ. The Sạp gets restocked from the inventory.")
+        got = getattr(c, "_handovers_in", 0) + 1
+        c._handovers_in = got
+        c.report(handover=f"received {got}× from {p['fisher']}")
     else:
         c.log(f"Handover from {p['fisher']} failed: {reason}")
 
@@ -280,6 +284,7 @@ class Courier:
             return False
         self.said = {s for s in self.said if s[0] not in ("wait", "offline")}
         text = ", ".join(f"{q}× {_name(i)}" for i, q in goods.items())
+        self.c.report(f"handover → {self.to}")
         self.c.log(f"Handover to {self.to}: walking over with {text} …")
         ok, reason = False, "could not get there"
         for _ in range(2):   # the receiver may have moved a little meanwhile: one more try
@@ -296,10 +301,13 @@ class Courier:
                 self.stats["items"][i] = self.stats["items"].get(i, 0) + q
             self.c.log(f"Handover to {self.to} done: {text} for {self.pay:,}đ (money now {self.c.money():,}đ). "
                        f"Next one in {self.every / 3600:g} h.")
+            self.c.report(handover=f"{self.stats['handovers']}× to {self.to}, next "
+                                   f"{time.strftime('%H:%M', time.localtime(time.time() + self.every))}")
             self.later(self.every)
         else:
             self.c.log(f"Handover to {self.to} failed: {reason}. Trying again in {RETRY // 60} min.")
             self.later(RETRY)
+        self.c.report("walking back to Bác Lâm")
         self.c.log("Walking back to Bác Lâm (boat) …")
         pathing.walk(self.c, BAC_LAM, PORT_OBSTACLES, "Bác Lâm")
         return True

@@ -60,6 +60,7 @@ def start_boat(c, args):
             return True
         err = c.last_error or ""
         if any(h in err for h in ROUGH_HINTS):
+            c.report("waiting: sea too rough")
             c.log(f"Weather too rough – waiting {args.weather_wait:.0f}s and trying again.")
             waited = 0.0
             while c.alive and waited < args.weather_wait:
@@ -88,6 +89,7 @@ def run(c, args):
     courier = handover.Courier(c, args, getattr(args, "label", ""), reserve)  # goods to a Sạp account (--handover-to)
 
     def pack_basket():
+        c.report("packing / Sạp / handover")
         if packs and c.alive:
             for pid, n in packing.pack_all(c, args, packs, reserve).items():
                 packed[pid] = packed.get(pid, 0) + n
@@ -110,6 +112,7 @@ def run(c, args):
                 if not packing.ensure_energy(c, args, START_ENERGY + NET_ENERGY + args.min_energy):
                     c.log(f"Not enough energy for a trip ({c.energy()}). Stopping.")
                     break
+                c.report("walking to Bác Lâm")
                 c.log("Walking to Bác Lâm …")
                 c.travel(*BAC_LAM, WALK_SPEED, ANIM_WALK)
                 if not start_boat(c, args):
@@ -120,6 +123,7 @@ def run(c, args):
                     break
 
             # ---- 2./3. Sail out ----
+            c.report(f"sailing out to {args.ground}")
             c.log(f"Sailing to fishing ground '{args.ground}' ({tx}, {tz}) at {speed} m/s …")
             c.travel(*OPEN_WATER, speed, ANIM_BOAT)
             c.travel(tx + random.uniform(-3, 3), tz + random.uniform(-3, 3), speed, ANIM_BOAT)
@@ -130,6 +134,7 @@ def run(c, args):
                 b = boat_state(c)
                 count = b.get("count") or 0
                 cap = args.hold or HOLD
+                c.report(f"fishing · hold {count}/{cap}")
                 if count >= cap:
                     c.log(f"Hold full ({count}).")
                     break
@@ -162,6 +167,7 @@ def run(c, args):
                 time.sleep(args.pause + random.uniform(0, args.jitter))
 
             # ---- 6. Return and sell ----
+            c.report("sailing back to the dock")
             c.log("Sailing back to the dock …")
             c.travel(*OPEN_WATER, speed, ANIM_BOAT)
             c.travel(*DOCK, speed, ANIM_BOAT)
@@ -169,6 +175,7 @@ def run(c, args):
             if c.act("boat:end", **({"keep": True} if args.keep else {})):
                 trips += 1
                 c.log(f"Trip {trips} completed.")
+                c.report(boat=f"{trips} trip{'s' if trips != 1 else ''} · {total['fish']} fish")
             else:
                 c.log("Docking failed – aborting.")
                 break

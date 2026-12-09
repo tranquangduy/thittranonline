@@ -365,6 +365,7 @@ class Keeper:
         self.disabled = False
         self.said = set()
         self.stats = {"stocked": {}, "till": 0, "renewals": 0}
+        c.keeper = self   # the fleet status table reads the Sạp stock and sales from here
 
     # ---------- Helpers ----------
     @property
@@ -573,6 +574,7 @@ class Keeper:
         if not s or not self.reachable():
             return False
         if not self.at_stall():
+            self.c.report(f"walking to Sạp {sid}")
             self.c.log(f"Walking to Sạp {sid} ({s['front'][0]:.1f}, {s['front'][1]:.1f}) …")
             self.c.travel(*s["front"], WALK_SPEED, ANIM_WALK)
             if not self.at_stall(2.5):
@@ -665,6 +667,9 @@ def keep(c, k):
     try:
         while c.alive and k.enabled:
             k.service(stay=True)
+            v = k.view or {}
+            c.report(f"at Sạp {k.sid()} · {'open' if v.get('open') else 'closed'}" if k.at_stall()
+                     else f"Sạp {k.sid()} (not standing at it)")
             end = time.monotonic() + 30
             while c.alive and time.monotonic() < end:
                 c.sleep(min(5.0, end - time.monotonic()))

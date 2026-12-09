@@ -256,6 +256,10 @@ class Farmer:
         self.plant()
         if self.water:
             self.water_beds()
+        beds = self.beds()
+        count = {k: sum(1 for b in beds if b["status"] == k) for k in ("ripe", "growing", "empty")}
+        self.c.report(f"plot {self.pid}: " + ", ".join(f"{n} {k}" for k, n in count.items() if n),
+                      farm=f"harvested {sum(self.stats['harvested'].values())}")
 
     def renew_lease(self):
         if self.view.get("owned"):   # legacy long-term ownership never expires

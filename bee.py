@@ -237,6 +237,7 @@ class Beekeeper:
 
     def take(self, nid):
         c, hive = self.c, HIVES[nid]
+        c.report(f"taking honey at {nid}")
         if not self.goto_near(hive, STAND, STAND + 0.5, f"hive {nid}") or self.dist(hive) > TAKE["reach"] - 0.3:
             self.blocked[nid] = time.monotonic() + 60
             return False
@@ -264,6 +265,7 @@ class Beekeeper:
             got = int(r.get("qty") or 1) if isinstance(r, dict) else 1
         self.stats["takes"] += 1
         self.stats["got"] += got
+        c.report(bee=f"+{self.stats['got']} Sáp · {self.stats['bottled']} bottled")
         if self.ready_at(nid) <= c.clock_now():
             # no node state from the server (yet): skip it for the regrow time (game minutes -> real seconds)
             self.blocked[nid] = time.monotonic() + TAKE["regrow"] / GAME_MIN_PER_SEC
@@ -296,6 +298,7 @@ class Beekeeper:
             n = min(n, max(0, (c.energy() - self.energy_need(0)) // rec["energy"]))
             if n < 1:
                 return False
+        c.report("walking to Cô Hương")
         # She faces −z (toward the pond); a bench stands right in front of her, so the bot stands beside it.
         if not self.goto_near(CO_HUONG, NPC_STAND, NPC_STAND + 1.3, "Cô Hương (Hợp tác xã)"):
             self.coop_pause = time.monotonic() + 30
@@ -305,6 +308,7 @@ class Beekeeper:
         if not self.coop_open(now):
             hour = int(now % 1440 // 60)
             until = ((COOP_HOURS[0] - hour) % 24) * 60 - now % 60   # game minutes until 6h
+            c.report(f"at Cô Hương, waiting for {COOP_HOURS[0]}h")
             self.say_once(("coop-closed", int(now // 1440)),
                           f"The Hợp tác xã is closed ({COOP_HOURS[0]}h–{COOP_HOURS[1]}h) – waiting at Cô Hương "
                           f"until {COOP_HOURS[0]}h (~{until / GAME_MIN_PER_SEC / 60:.0f} min).")
@@ -323,12 +327,15 @@ class Beekeeper:
         self.stats["orders"] += 1
         self.stats["bottled"] += made
         self.stats["fees"] += rec["fee"] * n
+        c.report(bee=f"+{self.stats['got']} Sáp · {self.stats['bottled']} bottled")
         c.log(f"🍯 {rec['name']}: +{made} {OUT_NAME} ({rec['fee'] * n:,}đ, {rec['energy'] * n} energy) · "
               f"energy {c.energy()} · bag: {self.bag_text()}")
         return True
 
     # ---------- Waiting ----------
     def wait(self, now, tired, why=None):
+        self.c.report("tired – no food, waiting for energy" if tired else f"waiting: {why}" if why
+                      else "waiting: hives growing back")
         if tired:
             secs = 15.0   # 2 energy per game hour = 1 per 15 s
             if not self.tired_said:

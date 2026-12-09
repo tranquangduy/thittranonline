@@ -221,6 +221,7 @@ def run(c, args):
 
             # ---- Harvest ----
             if job and (job.get("readyAt") or 0) <= now:
+                c.report(f"harvesting {cid}")
                 if not goto_cage(c, cid):
                     break
                 out_rec = RECIPES.get(job.get("recipe"), rec)
@@ -230,6 +231,7 @@ def run(c, args):
                     got = have_of(c, out_rec["bag"], out_rec["item"]) - before
                     got = got if got > 0 else (job.get("out") or 0)
                     stats["collected"] += got
+                    c.report(cage=f"{stats['batches']} Mẻ · harvested {stats['collected']}")
                     c.log(f"Harvested: +{got} {out_rec['name']} (now {have_of(c, out_rec['bag'], out_rec['item'])}).")
                     if packs:
                         # leave enough energy for the next Mẻ
@@ -274,6 +276,7 @@ def run(c, args):
                         continue
                 if not goto_cage(c, cid):
                     break
+                c.report(f"starting a Mẻ in {cid}")
                 r = c.act("ls:shop:process", shop=cid, kind="longbe", recipe=args.recipe, qty=qty)
                 if r:
                     stats["batches"] += 1
@@ -293,6 +296,7 @@ def run(c, args):
             if args.renew and left > renew_at * DAY:
                 wake.append(until - renew_at * DAY)
             secs = (min(wake) - now) / GAME_MIN_PER_SEC
+            c.report(f"{cid}: Mẻ ready in {fmt_left((job.get('readyAt') or now) - now)}")
             if secs > 30 and wait_key != (job.get("readyAt"), until):
                 wait_key = (job.get("readyAt"), until)
                 c.log(f"Waiting {secs / 60:.1f} min (Mẻ ready in {fmt_left((job.get('readyAt') or now) - now)}, "

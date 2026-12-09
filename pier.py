@@ -65,6 +65,7 @@ def run(c, args):
                 goto(sx, sz)
                 continue
 
+            c.report(f"fishing at spot {args.spot} · bait {bait()}")
             r = c.act("fish:cast", spot=args.spot)
             if not r:
                 stats["errors"] += 1
@@ -87,6 +88,7 @@ def run(c, args):
                 stats["caught"] += 1
                 stats["value"] += price
                 stats["fish"][name] = stats["fish"].get(name, 0) + 1
+                c.report(pier=f"{stats['caught']} caught / {stats['casts']} casts")
                 c.log(f"  -> caught: {name}" + (f" (~{price:,} đ)" if price else ""))
             else:
                 stats["missed"] += 1

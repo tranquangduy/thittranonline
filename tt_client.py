@@ -22,6 +22,8 @@ import uuid
 
 import socketio
 
+import status
+
 CLIENT_REV = 2
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
@@ -38,6 +40,8 @@ _print_lock = threading.Lock()
 
 
 def log(*a, label=None):
+    if status.capture(label, " ".join(str(x) for x in a)):
+        return   # the fleet status table is on screen: the line went to logs/ only
     stamp = time.strftime("[%H:%M:%S]")
     prefix = f"[{label}]" if label else ""
     with _print_lock:
@@ -69,6 +73,11 @@ class GameClient:
 
     def log(self, *a):
         log(*a, label=self.label)
+
+    def report(self, state=None, **parts):
+        """Fleet status table (status.py): what the bot is doing now (state) and what it has achieved so far
+        (each keyword is one part of the Sold / done column, e.g. boat="3 trips · 41 fish")."""
+        status.report(self.label, state, **parts)
 
     # ---------- Events ----------
     def _wire(self):

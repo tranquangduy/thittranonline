@@ -358,6 +358,7 @@ class Miner:
     def dig(self, n):
         c, g, nid = self.c, GATHER[n["kind"]], n["id"]
         spot = stand_spot(n, (c.x, c.z))
+        c.report(f"digging {nid} ({g['place']})")
         if not self.goto(spot, f"{g['place']} {nid}", tol=0.5) or self.dist(n["pos"]) > REACH - 0.2:
             self.blocked[nid] = time.monotonic() + 60
             return False
@@ -424,6 +425,7 @@ class Miner:
                 n = min(n, max(0, (c.energy() - self.energy_need(0)) // rec["energy"]))
                 if n < 1:
                     continue
+            c.report("crafting at Anh Tuấn")
             if not self.goto(TUAN_SPOT, "Anh Tuấn (Xưởng mài)"):
                 return did
             if not self.shop_open(c.clock_now()):
@@ -438,6 +440,8 @@ class Miner:
             made = c.inv(rec["out"]) - before
             made = made if made > 0 else n
             self.stats["crafted"][rid] = self.stats["crafted"].get(rid, 0) + made
+            c.report(mine="made " + ", ".join(f"{q} {RECIPES[r]['out_name'].split(' Lâm Sơn')[0]}"
+                                              for r, q in self.stats["crafted"].items()))
             self.stats["fees"] += rec["fee"] * n
             c.log(f"{rec['name']}: +{made} {rec['out_name']} ({rec['fee'] * n:,}đ) · now {c.inv(rec['out'])} in the "
                   f"inventory · energy {c.energy()} · bag: {self.bag_text()}")
@@ -445,6 +449,7 @@ class Miner:
 
     # ---------- Waiting ----------
     def wait(self, now, tired):
+        self.c.report("tired – waiting for energy" if tired else "waiting: nothing has grown back")
         if tired:
             secs = 15.0   # 2 energy per game hour = 1 per 15 s
             if not self.tired_said:

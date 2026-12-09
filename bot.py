@@ -22,6 +22,9 @@ Multiple accounts (parallel, one thread each):
 
 Other account file (instead of .env), e.g. to test one account on its own:
   python bot.py --env .env.biene fleet bee
+
+The fleet shows a live status table (one block per account); the full log goes to logs/<account>.log.
+--plain (anywhere on the command line) keeps the old scrolling log.
 """
 import argparse
 import os
@@ -40,6 +43,7 @@ import mine
 import packing
 import pier
 import stall
+import status
 from tt_client import STOP, GameClient, log
 
 
@@ -264,16 +268,21 @@ def run_one(args):
     while not STOP.is_set():
         c = GameClient(args.url, args.token, debug=args.debug, label=label)
         kicked = False
+        status.report(label, "connecting …")
         try:
             c.connect()
             handover.attach(c, label, args)  # lets fleet accounts find each other for handovers
+            status.attach(label, c)          # its game state feeds the status table
+            status.report(label, "running")
             attempts = 0  # connected successfully: reset the reconnect counter
             MODES[args.mode].run(c, args)
             if STOP.is_set():
+                status.report(label, "stopped (Ctrl+C)")
                 return
             kicked = bool(c.kicked)
             # Still connected and not kicked = finished normally (energy/bait used up).
             if not kicked and c.sio.connected:
+                status.report(label, "finished – see the last line")
                 return
             if not kicked:
                 c.log("Connection lost during the run.")
@@ -282,6 +291,7 @@ def run_one(args):
             kicked = bool(c.kicked)
             if not kicked and "unauthorized" in msg.lower():
                 c.log("Token invalid – not reconnecting.")
+                status.report(label, "stopped: token invalid")
                 return
             if not kicked:
                 c.log("Connection/run interrupted:", msg)
@@ -296,9 +306,12 @@ def run_one(args):
             if mins <= 0:
                 log("Logged in elsewhere (a person is using it) – stopping this account. "
                     "The other accounts keep working. (set --resume-after to auto-resume)", label=label)
+                status.report(label, "stopped: someone logged in")
                 return
             log(f"Logged in elsewhere (a person is using it). Pausing {mins:g} min so they can play, then "
                 f"resuming – the other accounts keep working.", label=label)
+            status.report(label, f"paused: someone is playing – back at "
+                                 f"{time.strftime('%H:%M', time.localtime(time.time() + mins * 60))}")
             if not _wait_stop(mins * 60, label):
                 return
             attempts = 0
@@ -306,9 +319,11 @@ def run_one(args):
         attempts += 1
         if args.max_reconnect and attempts > args.max_reconnect:
             log(f"More than {args.max_reconnect} reconnects failed – stopping.", label=label)
+            status.report(label, "stopped: cannot reconnect")
             return
         wait = min(30.0, 3.0 * attempts)  # gentle backoff up to 30 s
         log(f"Reconnecting in {wait:.0f}s (attempt {attempts}) …", label=label)
+        status.report(label, f"reconnecting (try {attempts})")
         waited = 0.0
         while not STOP.is_set() and waited < wait:
             time.sleep(0.5)
@@ -355,10 +370,13 @@ def collect_accounts(default_mode, default_args):
     return accounts
 
 
-def run_fleet(accounts):
+def run_fleet(accounts, plain=False):
     parser = build_parser()
     threads = []
     seen = set()
+    status.FILES = True   # full log in logs/<account>.log and logs/fleet.log
+    os.makedirs(status.LOG_DIR, exist_ok=True)
+    dash = None if plain or not status.can_draw() else status.Dashboard()
     for acc in accounts:
         if acc["token"] in seen:
             log(f"Token of {acc['label']} is a duplicate – skipped (otherwise the account would kick itself).")
@@ -372,23 +390,34 @@ def run_fleet(accounts):
             continue
         a.token = acc["token"]
         a.label = acc["label"]
+        status.register(a.label, a.mode)
         t = threading.Thread(target=run_one, args=(a,), name=acc["label"], daemon=True)
-        threads.append(t)
-        t.start()
-        time.sleep(1.5)  # stagger the connections instead of opening all at once
+        threads.append((t, a.label))
 
     if not threads:
         log("No account started.")
         return
-    log(f"{len(threads)} account(s) started. Ctrl+C stops all of them.")
+    if dash:
+        dash.start()
     try:
-        while any(t.is_alive() for t in threads):
+        for t, _ in threads:
+            t.start()
+            time.sleep(1.5)  # stagger the connections instead of opening all at once
+        log(f"{len(threads)} account(s) started. Ctrl+C stops all of them.")
+        while any(t.is_alive() for t, _ in threads):
             time.sleep(0.5)
     except KeyboardInterrupt:
         log("Stopping all accounts … (they finish their trip / sell first)")
         STOP.set()
-        for t in threads:
-            t.join(timeout=25)
+        for t, label in threads:
+            if t.is_alive():
+                status.report(label, "stopping …")
+        for t, _ in threads:
+            if t.ident is not None:
+                t.join(timeout=25)
+    finally:
+        if dash:
+            dash.stop()
     log("Fleet finished.")
 
 
@@ -420,6 +449,9 @@ def main():
     load_dotenv(env_file)
     env_name = os.path.basename(env_file)
 
+    plain = "--plain" in argv   # fleet: scrolling log instead of the status table
+    argv = [x for x in argv if x != "--plain"]
+
     if argv and argv[0] == "fleet":
         rest = argv[1:]
         if not rest or rest[0] not in MODES:
@@ -429,7 +461,7 @@ def main():
         accounts = collect_accounts(default_mode, default_args)
         if not accounts:
             sys.exit(f"No accounts found in {env_name}. Add TT_TOKEN_1, TT_TOKEN_2, … there.")
-        run_fleet(accounts)
+        run_fleet(accounts, plain=plain)
         return
 
     args = build_parser().parse_args(argv)
