@@ -123,9 +123,9 @@ def food_name(item):
 
 def menu_text(args):
     preferred, anything = menu(args)
-    keep = stall_goods(args) - set(preferred)
+    keep = protected_goods(args) - set(preferred)
     return ("/".join(food_name(f) for f in preferred) + (", then anything edible in the inventory" if anything else "")
-            + (f" (except stall goods {', '.join(food_name(i) for i in sorted(keep))})" if anything and keep else ""))
+            + (f" (except {', '.join(food_name(i) for i in sorted(keep))})" if anything and keep else ""))
 
 
 def stall_goods(args):
@@ -138,6 +138,12 @@ def stall_goods(args):
         if item:
             names.add(item)
     return names
+
+
+def protected_goods(args):
+    """Goods the 'any' fallback never eats: the Sạp goods and what the mode produces (args.keep_goods,
+    e.g. the bottled honey in bee mode). Naming one in --food still eats it."""
+    return stall_goods(args) | set(getattr(args, "keep_goods", None) or ())
 
 
 def _fallback_food(c, skip):
@@ -224,7 +230,7 @@ def ensure_energy(c, args, need):
                 continue
             can_pack = False
         if not item and anything:
-            item = _fallback_food(c, set(preferred) | stall_goods(args))
+            item = _fallback_food(c, set(preferred) | protected_goods(args))
         if not item:
             if c.energy() < need and not getattr(c, "_hungry_logged", False):
                 c._hungry_logged = True  # report only once, until something has been eaten again

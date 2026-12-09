@@ -10,6 +10,7 @@ Single account:
   python bot.py mine  [options]     Mỏ Đá Quý (Ga Lâm Sơn): renew Giấy phép KS, dig Đá quý thô / Đất sét đỏ,
                                     have Anh Tuấn cut rings and fire Bình gốm
   python bot.py farm  [options]     Ruộng thuê (Bình Minh): rent a plot, plant / water / harvest the 6 beds
+  python bot.py bee   [options]     Tổ ong rừng (Ga Lâm Sơn): take honey from the hives, have Cô Hương bottle it
   Every mode can also tend the Sạp on the side with --stall <ID>.
   In a fleet, a boat account can bring its goods to a Sạp account every few hours with --handover-to <LABEL>.
 
@@ -18,6 +19,9 @@ Multiple accounts (parallel, one thread each):
       Starts ALL accounts from .env (TT_TOKEN_1, TT_TOKEN_2, …) with this
       default mode and these default options. Each account can override
       them individually via TT_MODE_<n> / TT_ARGS_<n> in .env.
+
+Other account file (instead of .env), e.g. to test one account on its own:
+  python bot.py --env .env.biene fleet bee
 """
 import argparse
 import os
@@ -27,6 +31,7 @@ import sys
 import threading
 import time
 
+import bee
 import boat
 import cage
 import farm
@@ -90,6 +95,16 @@ def items_arg(value):
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e))
     return value
+
+
+def bottle_arg(value):
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{value}' is not a number")
+    if not bee.RECIPE["use"] <= n <= bee.MAT_CAP:
+        raise argparse.ArgumentTypeError(f"must be between {bee.RECIPE['use']} (one bottle) and {bee.MAT_CAP} (full bag)")
+    return n
 
 
 def is_on(value):
@@ -203,6 +218,11 @@ def build_parser():
     sm.add_argument("--no-renew", dest="renew", action="store_false",
                     help="do not buy / renew the Giấy phép KS automatically (120,000đ per 14 game days)")
 
+    sb = sub.add_parser("bee", parents=[common],
+                        help="Tổ ong rừng Lâm Sơn: take honey from the hives O1–O6, have Cô Hương bottle it")
+    sb.add_argument("--bottle-at", type=bottle_arg, default=bee.MAT_CAP, metavar="N",
+                    help="walk to Cô Hương once the bag holds N Sáp mật ong (12 per bottle; default %(default)s = full)")
+
     sf = sub.add_parser("farm", parents=[common],
                         help="Ruộng thuê Bình Minh: rent a plot, plant / water / harvest the 6 beds, renew the lease")
     sf.add_argument("--plot", default=None,
@@ -221,7 +241,7 @@ def build_parser():
     return p
 
 
-MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine, "farm": farm}
+MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine, "farm": farm, "bee": bee}
 
 
 def _wait_stop(seconds, label=""):
@@ -372,25 +392,49 @@ def run_fleet(accounts):
     log("Fleet finished.")
 
 
+def pop_env_file(argv):
+    """--env FILE / --env=FILE anywhere on the command line: read the accounts from FILE instead of .env."""
+    rest, path, i = [], None, 0
+    while i < len(argv):
+        if argv[i] == "--env" and i + 1 < len(argv):
+            path, i = argv[i + 1], i + 2
+        elif argv[i].startswith("--env="):
+            path, i = argv[i][len("--env="):], i + 1
+        else:
+            rest.append(argv[i])
+            i += 1
+    return rest, path
+
+
 def main():
-    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
-    argv = sys.argv[1:]
+    here = os.path.dirname(os.path.abspath(__file__))
+    argv, env_file = pop_env_file(sys.argv[1:])
+    if env_file:
+        # only this file: the accounts from .env must not join the test
+        if not os.path.exists(env_file) and os.path.exists(os.path.join(here, env_file)):
+            env_file = os.path.join(here, env_file)
+        if not os.path.exists(env_file):
+            sys.exit(f"Account file not found: {env_file}")
+    else:
+        env_file = os.path.join(here, ".env")
+    load_dotenv(env_file)
+    env_name = os.path.basename(env_file)
 
     if argv and argv[0] == "fleet":
         rest = argv[1:]
         if not rest or rest[0] not in MODES:
-            sys.exit("Usage: bot.py fleet <boat|pier|cage|stall|mine> [default options]")
+            sys.exit(f"Usage: bot.py [--env FILE] fleet <{'|'.join(MODES)}> [default options]")
         default_mode = rest[0]
         default_args = " ".join(shlex.quote(x) for x in rest[1:])
         accounts = collect_accounts(default_mode, default_args)
         if not accounts:
-            sys.exit("No accounts found in .env. Add TT_TOKEN_1, TT_TOKEN_2, … there.")
+            sys.exit(f"No accounts found in {env_name}. Add TT_TOKEN_1, TT_TOKEN_2, … there.")
         run_fleet(accounts)
         return
 
     args = build_parser().parse_args(argv)
     if not args.token:
-        sys.exit("No token. Add TT_TOKEN to .env or use --token.")
+        sys.exit(f"No token. Add TT_TOKEN to {env_name} or use --token.")
     args.label = ""
     run_one(args)
 

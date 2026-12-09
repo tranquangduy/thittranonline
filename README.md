@@ -1,6 +1,6 @@
 # thitran-bot
 
-A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing, Lồng bè farming, the gem mine in Lâm Sơn and rented farm plots in Bình Minh:
+A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing your own game server. It speaks the server's Socket.IO protocol directly and automates two ways of fishing, Lồng bè farming, the gem mine and the bee yard in Lâm Sơn and rented farm plots in Bình Minh:
 
 | Mode | What it does |
 |---|---|
@@ -10,6 +10,7 @@ A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing 
 | `stall` | Only manage your own Sạp chợ (market stall): restock, set prices, empty the till, renew |
 | `mine` | Mỏ Đá Quý in Ga Lâm Sơn: keep the Giấy phép KS renewed, dig Đá quý thô / Đất sét đỏ, have Anh Tuấn cut rings and fire Bình gốm |
 | `farm` | Ruộng thuê in Bình Minh: rent a plot, plant / water / harvest the 6 beds (bắp, dưa hấu, giỏ trái cây …), renew the lease |
+| `bee` | Tổ ong rừng in Ga Lâm Sơn: take honey from the hives, eat when energy runs out, have Cô Hương bottle it once the bag is full |
 
 Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`). In a fleet, a boat account can bring its goods to a Sạp account every few hours (see [Handover](#handover-boat-account--sạp-account)).
 
@@ -213,6 +214,39 @@ Requirement: the character is already in **Ga Lâm Sơn**. The bot doesn't take 
 Energy is the real limit (one Nhẫn đá quý costs 11 energy all in). The bot eats from the inventory as in the other modes (see [Automatic energy refill](#automatic-energy-refill)). With nothing left to eat it digs at the pace of regeneration (1 energy per 15 s, i.e. one Đá quý every 45 s). It always keeps at least 1 energy, because working down to 0 gives the sickness Kiệt sức (double energy cost for 15 min).
 
 Walking: the bot walks straight lines like the other modes, but around the Lâm Sơn colliders (workshops, container yard, the mine site with wall, cart, rail end-stop, gem-cutting workshop, sluice, barrels and spoil heaps, Anh Tuấn and the spots themselves). It stands on the side of a spot it comes from. If the server keeps resetting the position on the way (5 walks in a row), it stops and asks you to walk the character to Anh Tuấn once in the browser. A spot or a KS purchase the server rejects (e.g. Mỏm đá quý buried by a landslide) is skipped for 1 min, then 2, 4, … up to 30 min.
+
+### Tổ ong rừng (honey, Ga Lâm Sơn)
+
+```bash
+python bot.py bee                            # take honey, bottle it at Cô Hương once 150 Sáp mật ong are in the bag
+python bot.py bee --bottle-at 60             # bottle earlier (every 5 bottles)
+python bot.py --env .env.biene fleet bee     # test ONE account from its own file (see below)
+```
+
+In fleet mode: `TT_MODE_<n>=bee` (and options, if any, in `TT_ARGS_<n>`).
+
+The bot repeats, endlessly until Ctrl+C:
+
+1. **Take honey** (`ls:gather`, 🐝 Lấy mật ong) at a hive O1–O6 that has grown back, the nearest first: stand next to it with the smoke animation for 7 s, like the browser. 2 energy, +1 Sáp mật ong (farming skill 3 / 6 / 9: 25 / 50 / 100 % chance of 2). A hive grows back after 360 game minutes (3 real minutes); while all six are growing back, the bot waits at the one that is ready next.
+2. **Eat** when energy runs out, as in the other modes (see [Automatic energy refill](#automatic-energy-refill)). The bot never eats its own Mật ong rừng Lâm Sơn unless you name it in `--food` (`mat_ong_rung`). With nothing left to eat it works at the pace of regeneration.
+3. **Bottle** once the bag holds `--bottle-at` Sáp mật ong (default 150 = full): walk to Cô Hương in front of the Hợp tác xã (`ls:coop`, open 6h–22h game time; at night the bot waits there until 6h):
+
+| In game | Needs | Result |
+|---|---|---|
+| 🍯 Lọc & đóng chai mật ong | 12 Sáp mật ong, 3,000đ, 1 energy | Mật ong rừng Lâm Sơn (base 60,000đ, 30 energy) |
+
+   150 Sáp make 12 bottles (36,000đ, 12 energy); 6 Sáp stay in the bag. Then the bot walks back to the hives. The bottles stay in the inventory; the bot doesn't sell anything.
+
+| Option | Meaning |
+|---|---|
+| `--bottle-at N` | Walk to Cô Hương once the bag holds N Sáp mật ong, 12–150 (default 150) |
+| `--min-money N` | Money reserve the bot won't spend on the bottling fee |
+
+Requirement: the character stands at the hives on the **summit of Phố Chợ Núi** in Ga Lâm Sơn (the bee yard in the east half of the herb garden, next to the Bãi đỗ Đỉnh Đèo car park). The bot doesn't take the train or walk up the pass road. Walk there once in the browser.
+
+Walking: the 20–30 m between the hives and Cô Hương are full of obstacles: the bamboo fence around the garden (only a 2 m gate to the square in the south fence and one to the car park in the west fence), the hives and herb clumps, the drying rack and honey shed, the stone railing on the east edge, the pond right in front of the gate, the stone benches, the toilet hut between pond and Hợp tác xã, the Hợp tác xã itself, the shrine with incense burner and lanterns, and the car bollards. The simple corner detour of the other modes can't find the gates, so this mode plans on a 25 cm grid (A*, then straightened); the usual way goes through the south gate, east around the pond and between pond and toilet hut to Cô Hương. If something that is not on the map blocks the way (a parked motorbike, a new prop), the server resets the position, the bot blocks that spot, plans around it and remembers it for 30 minutes. After 5 walks in a row that don't arrive it stops and asks you to walk the character to the hives once in the browser.
+
+**Testing one account on its own:** `python bot.py --env .env.biene fleet bee` reads only `.env.biene` (not `.env`), so none of the other accounts start. `.env.biene` holds a single account (`TT_TOKEN_1`, `TT_LABEL_1`, `TT_MODE_1=bee`). Don't run the same token in the main fleet at the same time: the server allows one session per account. `--env FILE` works with every command.
 
 ### Ruộng thuê (farm plots, Bình Minh)
 
@@ -507,7 +541,7 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 
 | File | Contents |
 |---|---|
-| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm` and `fleet` |
+| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm`, `bee` and `fleet`; `--env FILE` reads the accounts from another file |
 | `start.bat` | Windows start wizard: asks for 2 accounts (boat + mine), writes `.env`, starts the fleet |
 | `tt_client.py` | Connection, `act()`, movement, game state |
 | `pier.py` | Pier fishing flow |
@@ -515,6 +549,9 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 | `cage.py` | Lồng bè flow (put in, harvest, renew) |
 | `mine.py` | Mỏ Đá Quý flow (Giấy phép KS, digging, rings and Bình gốm) |
 | `farm.py` | Ruộng thuê flow (rent/renew a plot, plant, water, harvest the 6 beds) |
+| `bee.py` | Tổ ong rừng flow (take honey, bottle it at Cô Hương; obstacle map of the summit) |
+| `pathing.py` | Walking around obstacles: corner detours (`route`), grid planner for fenced places (`plan`), getting unstuck (`walk`) |
+| `handover.py` | Handover from a boat account to a Sạp account (face-to-face trade) |
 | `packing.py` | Packing fish (`fish:pack`) and eating (Khay cá tươi) |
 | `stall.py` | Managing the Sạp chợ (`stall` mode and `--stall` in the other modes) |
 
