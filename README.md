@@ -12,6 +12,7 @@ A Python client for **Thị Trấn Bình Minh** (thitranonline.com) for testing 
 | `farm` | Ruộng thuê in Bình Minh: rent a plot, plant / water / harvest the 6 beds (bắp, dưa hấu, giỏ trái cây …), renew the lease |
 | `bee` | Tổ ong rừng in Ga Lâm Sơn: take honey from the hives, eat when energy runs out, have Cô Hương bottle it once the bag is full |
 | `wood` | Rừng thông in Ga Lâm Sơn: chop the pines P1–P20 for Khúc gỗ thông, then walk to the Cụm xưởng, rent a Xưởng and saw the logs into Gỗ xẻ |
+| `dive` | Bãi lặn sò điệp on Đảo Hải Ngọc: dive for Sò điệp (sometimes a Ngọc trai) at V1–V8, sell them to Chị Loan, go to the toilet, eat; takes the ferry from Bình Minh by itself |
 | `pen` | Chuồng gia súc in Ga Lâm Sơn: raise Bò thịt / Bò sữa / Heo bản / Gà đồi, keep the pen 100 % clean, keep the Giấy Kiểm dịch Thú y and the lease renewed |
 
 Every mode can also manage the Sạp on the side with `--stall <ID>` (or `TT_STALL_<n>` in `.env`). In a fleet, a boat account can bring its goods to a Sạp account every few hours (see [Handover](#handover-boat-account--sạp-account)).
@@ -526,6 +527,71 @@ Fish from the fish basket are packed into goods in the inventory (`act fish:pack
 
 The order is fixed: Khay cá tươi first, because that is what gets eaten. If there isn't enough energy to pack, the bot eats. It leaves enough energy for the next trip or the next Mẻ. If money (`--min-money`) or food runs short, the rest stays in the basket and is packed next time. Junk such as Vỏ sò or Sao biển fits no recipe and is left where it is.
 
+### Bãi lặn sò điệp (Sò điệp, Đảo Hải Ngọc)
+
+```bash
+python bot.py dive                             # dive at V1–V8, sell the full bag (150) to Chị Loan
+python bot.py dive --sell-at 100 --keep 20     # sell at 100, keep 20 Sò điệp (giống for Hàu ngọc trai)
+python bot.py dive --pearls                    # pearl chain: Lồng bè (Hàu) -> Lán (Bàn kim hoàn) -> Trang sức
+python bot.py --env .env.dive fleet dive       # test ONE account from its own file
+```
+
+In fleet mode: `TT_MODE_<n>=dive` (and options, if any, in `TT_ARGS_<n>`).
+
+If the account is in Bình Minh, the bot first takes the Tàu cao tốc to the island (25,000đ, see the Sạp section). Then it repeats, endlessly until Ctrl+C:
+
+1. **Dive** (`ls:gather`, 🤿 Lặn bắt sò điệp) at the nearest spot that has grown back: stand within 3.2 m with the dive animation for 7 s, like the browser. 2 energy, +1 Sò điệp, 5 % chance of +1 Ngọc trai. A spot grows back after 240 game minutes (2 real minutes); while all 8 are growing back, the bot waits at the one that is ready next.
+2. **Eat** when energy runs out (see [Automatic energy refill](#automatic-energy-refill)). With nothing left to eat it dives at the pace of regeneration.
+3. **Toilet** when the need reaches `--toilet-at` (default 60): the 🚻 Nhà vệ sinh Bãi Dừa is right at the bãi lặn (see [Toilet and sickness](#toilet-and-sickness)).
+4. **Sell** once the bag holds `--sell-at` Sò điệp (default 150 = full): walk to Chị Loan (Sàn giao thương biển at the ferry square, buys 5h–21h) and sell all Sò điệp (except `--keep`) and all Ngọc trai (`ls:trade`). Prices: Sò điệp 2,000đ, Ngọc trai 25,000đ each. If she would be closed by the time the bot gets there, it dives on and goes at 5h; if it gets there a few minutes early, it waits.
+
+| Option | Meaning |
+|---|---|
+| `--sell-at N` | Sell once the bag holds N Sò điệp, 0–150 (default 150; 0 = never sell, wait with a full bag) |
+| `--keep N` | Sò điệp that stay in the bag when selling (default 0) |
+| `--max-dives N` | Stop after N dives (default 0 = endless) |
+| `--no-ferry` | Don't take the ferry from Bình Minh (stop instead) |
+| `--toilet-at N` | Need level for the toilet (default 60, 0 = never) |
+| `--pearls` | Pearl chain, see below |
+| `--trip-at N` | With `--pearls`: first walk to the Lồng bè / Lán at N Sò điệp (default 150) |
+| `--cage LBn` | Lồng bè for the Hàu: `auto` (default: own one, else the first free) or `LB1`–`LB10` |
+| `--shed Hn` | Lán for the Bàn kim hoàn: `auto` (default: own one, else the first free) or `H1`–`H6` |
+| `--hau N` | Lứa Hàu per Mẻ, 1–4 (default 4) |
+| `--no-renew` | Don't renew the Lồng bè / Lán leases |
+| `--sell-jewelry` | Also sell the Trang sức ngọc trai to Chị Loan (210,000đ each) when selling |
+
+**Pearl chain (`--pearls`).** Sò điệp → 🦪 Hàu ngọc trai in a Lồng bè → 📿 Trang sức ngọc trai at the Bàn kim hoàn in a Lán:
+
+| Where | Needs | Result |
+|---|---|---|
+| Lồng bè LB1–LB10 (west coast, 90,000đ / 7 game days) · 🦪 Nuôi hàu ngọc trai | 45,000đ + 2 Sò điệp + 2 energy per Lứa, max. 4 Lứa per Mẻ | 2 Ngọc trai per Lứa, 6 game h each (4 Lứa ≈ 12 real min) |
+| Lán H1–H6 (đường làng nghề, 70,000đ / 7 game days) · 📿 Xâu trang sức ngọc trai | 4 Ngọc trai + 3 Sò điệp + 2 energy, max. 12 per Mẻ | 1 Trang sức ngọc trai (inventory), 20 game min each |
+
+1. The bot dives until the bag holds `--trip-at` Sò điệp (default 150). Then it walks west along the roads to the Lồng bè, rents it (one per person), starts 4 Lứa Hàu, walks back to the Lán, rents it and starts as many Trang sức as the pearls allow. A short Mẻ (up to 45 s) it waits for and collects right away.
+2. From then on it goes over only when there is something to do: the Hàu are ready (every ~12 min, collect + start the next Mẻ), a Trang sức Mẻ is ready, at least 3 Trang sức can be made, or a lease is in its last 2 game days (renewed). It never walks to a Lồng bè that is still running.
+3. Nothing is sold by default: Sò điệp, Ngọc trai and Trang sức all stay. Diving is faster than the Lồng bè uses Sò điệp (8 per 12 min), so with a full bag the bot waits until the next trip makes room. With `--sell-at N` it sells the Sò điệp above `--keep` (default 40) to Chị Loan once the bag holds N (never the pearls); `--sell-jewelry` also sells the Trang sức.
+4. Toilet, eating and sprinting work as everywhere: on the way it uses the nearest of the island toilets (Bãi Dừa at the bãi lặn, Đường Làng Nghề near the Lán, Chợ Cá near the lồng bè).
+
+Money: rent 160,000đ the first time, then 180,000đ per Mẻ Hàu. `--min-money` stays untouched: if there is not enough, the bot only dives and sells. One cycle of 4 Lứa yields 8 pearls = 2 Trang sức (420,000đ at Chị Loan) for 180,000đ + 14 Sò điệp.
+
+Ways: one road network from the pier (trục chính), east along the Đường Trong to the bãi lặn and west along the đường làng nghề past the Lán to the lồng bè and Cô Tư. Bãi lặn → Lồng bè is about 330 m (about 40 s sprinting). A parked car or lamp post on a waypoint is passed in a lane beside it; blocks found on the way are remembered.
+
+Where: the bãi lặn is on the east coast of the island (island coordinates x 130–172, z −14–80); the spots V1–V8 are a few metres out in the water. On the island there is no swimming, the shallow water is walked like the beach. The way from the pier (about 240 m): north along the trục chính, then east along the Đường Trong to where it ends at the beach. If a parked car or a lamp post stands on a waypoint, the bot tries the lanes beside it and skips a waypoint that is blocked completely.
+
+### Toilet and sickness
+
+The need meter rises by 1.2 per game hour (one point every 25 real seconds, 0 → 100 in about 42 minutes; drinks add more). From 85 you can't run. **Holding it at 85+ for 5 real minutes makes you sick with Đau bụng** (20 minutes, the need then rises 3× as fast). Working down to 0 energy causes Kiệt sức (15 minutes, work costs double energy). Without a toilet stop a bot account therefore slows down more and more.
+
+In `dive`, `boat` and `pier` mode the bot goes to the toilet once the need reaches `--toilet-at` (default 60; `--toilet-at 0` = never): it walks to the toilet, uses it (`toilet:use {id}`, 3 s, need → 0) and goes back to work.
+
+| Mode | Toilet | When |
+|---|---|---|
+| `dive` | Nhà vệ sinh Bãi Dừa, right at the bãi lặn | before the next dive |
+| `boat` | Nhà vệ sinh Chợ – Cảng, ~30 m north of Bác Lâm | between two trips, on land |
+| `pier` | Nhà vệ sinh bến phía tây, ~33 m north of the fishing spots | between two casts |
+
+If the account is sick and the cure is in the inventory, the bot takes it (`item:use`): Men tiêu hoá (Đau bụng), Dầu xoa bóp (Kiệt sức), Thuốc cảm (Cảm lạnh). It doesn't buy cures. The status table shows the need from 60 (🚻) and any sickness (🤒).
+
 ### Automatic energy refill
 
 When energy is no longer enough for the next cast, net, trip or Mẻ, the bot eats (`act item:use {item}`). It keeps eating until `--refill-to` is reached (default 90), but never goes above 100. The order:
@@ -546,7 +612,7 @@ The bot doesn't buy food. It has to be in the inventory or be packed from your o
 
 ### Options for all modes
 
-`--min-energy N` (energy reserve that is never used), `--min-money N` (money reserve for packing, Giống and rent), `--pack`, `--food`, `--stall` and the other Sạp options, `--run-speed M/S` / `--no-run` (see below), `--pause` and `--jitter` (wait time between actions), `--debug` (show all server events), `--url` and `--token`.
+`--min-energy N` (energy reserve that is never used), `--min-money N` (money reserve for packing, Giống and rent), `--pack`, `--food`, `--stall` and the other Sạp options, `--run-speed M/S` / `--no-run` (see below), `--toilet-at N` (see [Toilet and sickness](#toilet-and-sickness)), `--pause` and `--jitter` (wait time between actions), `--debug` (show all server events), `--url` and `--token`.
 
 **Running:** in every mode the bot runs wherever it walks, like holding Shift in the browser: 8.5 m/s instead of 4 m/s (the browser runs at 9 m/s and walks at 5.2 m/s). As in the browser, it walks instead while it has a cold or an urgent need (Cần vệ sinh 85+). If the server resets the position while running, the bot walks the rest of that leg. When a leg then gets through without a reset 3 times in a row, the server evidently doesn't accept the running speed right now: the bot walks for 5 minutes and then runs again (it says so in the log). It never switches to walking for good. `--run-speed 6` runs slower, `--no-run` always walks. Boat trips keep the boat's speed.
 
@@ -567,6 +633,7 @@ Extracted from the browser client (build `25c53cc730a7`, `CLIENT_REV = 2`).
 - From the server:
   - `init`: the whole world on connect
   - `you`: your complete game state, re-sent on every change
+  - `youd`: only the changed part of your game state, `{s: changed keys, d: removed keys}` (newer server builds send this instead of the full `you`; the bot merges it)
   - `pos`: the server sets the position
   - `snap`: the other players' positions
   - `clock`: time, weather and town
@@ -676,7 +743,7 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 
 | File | Contents |
 |---|---|
-| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm`, `bee`, `wood`, `pen` and `fleet`; `--env FILE` reads the accounts from another file |
+| `bot.py` | Entry point with the commands `pier`, `boat`, `cage`, `stall`, `mine`, `farm`, `bee`, `wood`, `dive`, `pen` and `fleet`; `--env FILE` reads the accounts from another file |
 | `start.bat` | Windows start wizard: asks for 2 accounts (boat + mine), writes `.env`, starts the fleet |
 | `tt_client.py` | Connection, `act()`, movement, game state, `log()` / `report()` |
 | `status.py` | Fleet status table (one block per account), log files in `logs/`, warnings |
@@ -687,6 +754,9 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 | `farm.py` | Ruộng thuê flow (rent/renew a plot, plant, water, harvest the 6 beds) |
 | `bee.py` | Tổ ong rừng flow (take honey, bottle it at Cô Hương; obstacle map of the summit) |
 | `wood.py` | Rừng thông flow (chop the pines P1–P20, saw them in a Xưởng; obstacle map of the west slope and the Đường Chân Đồi) |
+| `dive.py` | Bãi lặn sò điệp flow (dive at V1–V8, sell to Chị Loan; road network of the island) |
+| `pearl.py` | Pearl chain of the dive mode (`--pearls`): Lồng bè Hàu ngọc trai → Lán Bàn kim hoàn → Trang sức ngọc trai |
+| `needs.py` | Toilet list of all three towns, going to the toilet, cures for Đau bụng / Kiệt sức / Cảm lạnh |
 | `pen.py` | Chuồng gia súc flow (rent/renew the pen, clean, raise, collect, Giấy Kiểm dịch Thú y; way up to Cô Hương) |
 | `pathing.py` | Walking around obstacles: corner detours (`route`), grid planner for fenced places (`plan`), getting unstuck (`walk`) |
 | `handover.py` | Handover from a boat account to a Sạp account (face-to-face trade) |

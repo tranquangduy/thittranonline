@@ -205,6 +205,12 @@ def goods_text(b):
     if not y:
         return ""
     out = []
+    need = int(y.get("need") or 0)
+    if need >= 60:
+        out.append(f"🚻 {need}")
+    sick = [{"stomach": "Đau bụng", "strain": "Kiệt sức", "cold": "Cảm lạnh"}.get(s, s) for s in (y.get("sickness") or [])]
+    if sick:
+        out.append("🤒 " + ", ".join(sick))
     if b.mode in ("boat", "pier", "cage"):
         boat = y.get("boat") or {}
         if boat:
@@ -235,6 +241,12 @@ def goods_text(b):
         out.append(f"Khúc gỗ {_mat(y, 'go_thong')}/150")
         if _mat(y, "go_xe"):
             out.append(f"Gỗ xẻ {_mat(y, 'go_xe')}/150")
+    elif b.mode == "dive":
+        out.append(f"Sò điệp {_mat(y, 'so_diep')}/150")
+        if _mat(y, "ngoc_trai"):
+            out.append(f"Ngọc trai {_mat(y, 'ngoc_trai')}")
+        if _inv(y, "trang_suc_ngoc"):
+            out.append(f"Trang sức {_inv(y, 'trang_suc_ngoc')}")
     elif b.mode == "pen":
         pid = next((p for p, sh in (((y.get("lamson") or {}).get("shops")) or {}).items()
                     if p.startswith("CNL") and (sh or {}).get("owner") == y.get("id")), None)

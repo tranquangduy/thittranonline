@@ -12,11 +12,14 @@ Constants from /shared/world.js (FISHING):
 NPC Chú Hải (buy bait / sell fish): x -46.5, z -72
 Food: Khay cá tươi by default; if there is none, the bot packs it from its own catch (packing.py).
 With --pack, fish are packed at the end (before --sell, which sells the rest).
+Toilet: need ≥ --toilet-at (default 60) between two casts -> Nhà vệ sinh bến phía tây (−57.5, −38.5, door on the
+south side, ~33 m north of the spots), then back to the spot (needs.py). Sickness -> cure from the inventory.
 """
 import math
 import random
 import time
 
+import needs
 import packing
 import stall
 from tt_client import ANIM_WALK
@@ -25,6 +28,8 @@ SPOTS = [(-64.0, -73.4), (-60.5, -73.4), (-57.0, -73.4), (-53.5, -73.4)]
 CHU_HAI = (-46.5, -70.5)  # just in front of the NPC
 ENERGY_PER_CAST = 3
 WALK_SPEED = 4.0
+TOILET = needs.TOILETS["bentay"]
+LEARNED = []                      # blocks found on the way to the toilet and back (kept for the process)
 
 
 def run(c, args):
@@ -54,6 +59,11 @@ def run(c, args):
                 break
             if keeper.service():   # renew / restock the Sạp; if the bot walked over there, go back to the spot
                 goto(sx, sz)
+            needs.cure(c, args)
+            if needs.due(c, args):
+                walk = needs.walk_simple(c, [], LEARNED)
+                needs.use(c, TOILET, walk)
+                walk((sx, sz), f"fishing spot {args.spot}")
             if bait() <= 0:
                 if not args.buy_bait:
                     c.log("Out of bait. Stopping. (use --buy-bait to buy more)")

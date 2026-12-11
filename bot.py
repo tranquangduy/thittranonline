@@ -13,6 +13,8 @@ Single account:
   python bot.py bee   [options]     Tổ ong rừng (Ga Lâm Sơn): take honey from the hives, have Cô Hương bottle it
   python bot.py wood  [options]     Rừng thông (Ga Lâm Sơn): chop the pines P1–P20 for Khúc gỗ thông, then saw
                                     them into Gỗ xẻ in a rented Xưởng (Cụm xưởng Lâm Sơn)
+  python bot.py dive  [options]     Bãi lặn sò điệp (Đảo Hải Ngọc): dive for Sò điệp / Ngọc trai at V1–V8, sell them
+                                    to Chị Loan; takes the ferry from Bình Minh if needed
   python bot.py pen   [options]     Chuồng gia súc (Ga Lâm Sơn): raise cattle / pigs / hill chickens, keep the pen
                                     100 % clean, renew the lease and the Giấy Kiểm dịch Thú y
   Every mode can also tend the Sạp on the side with --stall <ID>.
@@ -41,9 +43,11 @@ import time
 import bee
 import boat
 import cage
+import dive
 import farm
 import handover
 import mine
+import needs
 import packing
 import pen
 import pier
@@ -166,6 +170,9 @@ def build_parser():
                              "muc_tuoi (Đóng khay mực ống), hai_san_cao_cap (Đóng thùng hải sản đại dương). "
                              "Default: boat = all, pier/cage = none")
     common.add_argument("--min-money", type=int, default=0, help="money reserve that is never spent")
+    common.add_argument("--toilet-at", type=int, default=needs.WARN, metavar="NEED",
+                        help="go to the nearest toilet once the need reaches this (0–85, default %(default)s; 0 = never). "
+                             "Holding it at 85+ for 5 min makes you sick (Đau bụng). Modes: dive, boat, pier")
     common.add_argument("--run-speed", type=float, default=tt_client.RUN_SPEED, metavar="M/S",
                         help="run like Shift in the browser on every walk (browser: 9 m/s; default %(default)s). "
                              "Not with a cold or an urgent need; if the server keeps rejecting it the bot walks")
@@ -316,10 +323,36 @@ def build_parser():
                          "60,000đ / 7 game days), X1–X8, or none (no sawing). Default %(default)s")
     sw.add_argument("--no-renew", dest="renew", action="store_false",
                     help="do not renew the Xưởng lease automatically")
+
+    sd = sub.add_parser("dive", parents=[common],
+                        help="Bãi lặn sò điệp Hải Ngọc: dive for Sò điệp (and Ngọc trai) at V1–V8")
+    sd.add_argument("--sell-at", type=int, default=None, choices=range(0, dive.MAT_CAP + 1), metavar="N",
+                    help="walk to Chị Loan (ferry square, 5h–21h) and sell once the bag holds N Sò điệp "
+                         "(0–150, default 150; with --pearls default 0 = never sell). Pearls are sold along with them")
+    sd.add_argument("--trip-at", type=int, default=dive.MAT_CAP, choices=range(1, dive.MAT_CAP + 1), metavar="N",
+                    help="with --pearls: first walk to the Lồng bè / Lán once the bag holds N Sò điệp (default %(default)s)")
+    sd.add_argument("--keep", type=int, default=None, metavar="N",
+                    help="Sò điệp that stay in the bag when selling (default 0; with --pearls 40)")
+    sd.add_argument("--pearls", action="store_true",
+                    help="pearl chain: with a full bag walk to a Lồng bè (rent it, 🦪 Nuôi hàu ngọc trai), then to a Lán "
+                         "(rent it, 📿 Bàn kim hoàn: Trang sức ngọc trai), sell the Sò điệp above --keep")
+    sd.add_argument("--cage", default="auto", metavar="LBn",
+                    help="Lồng bè for the Hàu: auto (own one, else the first free, 90,000đ / 7 game days) or LB1–LB10")
+    sd.add_argument("--shed", default="auto", metavar="Hn",
+                    help="Lán for the Bàn kim hoàn: auto (own one, else the first free, 70,000đ / 7 game days) or H1–H6")
+    sd.add_argument("--hau", type=int, default=4, choices=range(1, 5), metavar="N",
+                    help="Lứa Hàu per Mẻ, 1–4 (45,000đ + 2 Sò điệp each, default %(default)s)")
+    sd.add_argument("--no-renew", dest="renew", action="store_false",
+                    help="do not renew the Lồng bè / Lán leases automatically")
+    sd.add_argument("--sell-jewelry", action="store_true",
+                    help="also sell the Trang sức ngọc trai to Chị Loan (210,000đ each) when selling")
+    sd.add_argument("--max-dives", type=int, default=0, metavar="N", help="stop after N dives (default 0 = endless)")
+    sd.add_argument("--no-ferry", dest="ferry", action="store_false",
+                    help="do not take the ferry from Bình Minh to the island (stop instead)")
     return p
 
 
-MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine, "farm": farm, "bee": bee, "pen": pen, "wood": wood}
+MODES = {"pier": pier, "boat": boat, "cage": cage, "stall": stall, "mine": mine, "farm": farm, "bee": bee, "pen": pen, "wood": wood, "dive": dive}
 
 
 def _wait_stop(seconds, label=""):

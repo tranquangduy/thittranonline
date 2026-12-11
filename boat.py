@@ -14,6 +14,8 @@ Flow:
      Đóng thùng hải sản đại dương. Khay cá tươi is what gets eaten (default --food ca_tuoi).
   8. Every --handover-every hours (with --handover-to): walk the goods over to a Sạp account of the fleet,
      which pays --handover-pay for them, then back to Bác Lâm (handover.py).
+  9. Between two trips, need ≥ --toilet-at (default 60): walk to the Nhà vệ sinh Chợ – Cảng (58, −38.5, door on the
+     south side, ~30 m north of Bác Lâm) and use it (needs.py). Sickness -> take the cure if it is in the inventory.
 
 Fishing grounds from /shared/sea.js (FISHING_GROUNDS):
   ganbo    Bãi cá gần bờ             x  22, z -112, r 12, 2–3 fish/net
@@ -26,11 +28,14 @@ import random
 import time
 
 import handover
+import needs
 import packing
 import stall
 from tt_client import ANIM_BOAT, ANIM_WALK
 
 BAC_LAM = (61.0, -71.0)          # just in front of the NPC
+TOILET = needs.TOILETS["chocang"]
+LEARNED = []                     # blocks found on the way to the toilet (kept for the process)
 DOCK = (51.5, -82.0)
 OPEN_WATER = (51.5, -100.0)      # head straight out first so the pier (x 56.2–61.8, z > -96) is avoided
 GROUNDS = {
@@ -76,6 +81,13 @@ def start_boat(c, args):
     return False
 
 
+def relieve(c, args):
+    """On land between two trips: cure a sickness from the inventory, go to the toilet when the need is high."""
+    needs.cure(c, args)
+    if needs.due(c, args):
+        needs.use(c, TOILET, needs.walk_simple(c, handover.PORT_OBSTACLES, LEARNED))
+
+
 def run(c, args):
     tx, tz = GROUNDS[args.ground]
     speed = min(args.boat_speed, 10.0)
@@ -109,6 +121,7 @@ def run(c, args):
         while c.alive and (not args.trips or trips < args.trips):
             # ---- 1. Get a boat ----
             if not boat_state(c):
+                relieve(c, args)
                 if not packing.ensure_energy(c, args, START_ENERGY + NET_ENERGY + args.min_energy):
                     c.log(f"Not enough energy for a trip ({c.energy()}). Stopping.")
                     break

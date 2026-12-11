@@ -6,6 +6,7 @@ Protocol (read from the browser client, as of build 25c53cc730a7 / CLIENT_REV 2)
   Actions    : emit('act', {type, ...payload}, ack) -> {ok: true, ...} | {ok: false, error}
   Movement   : emit('move', {x, z, ry, a, space})
   Game state : 'init' (once, the complete world) and 'you' (own game state on every change)
+               or 'youd' {s: changed keys, d: removed keys} (delta of the own game state, merged into you),
                plus partial updates: 'energy' {e} and 'ls' (= you.lamson: workshops, Lồng bè, Thửa đồi)
   Game time  : 'clock' {c, ...} or init.clock – game minutes, 2 game minutes per real second
   Correction : 'pos' {x, z, space} – the server sets the position (teleport, boat launch, anti-cheat)
@@ -114,6 +115,17 @@ class GameClient:
         @sio.on("you")
         def on_you(data):
             self._set_you(data)
+
+        @sio.on("youd")
+        def on_youd(data):
+            # Delta of the own game state (/js/main.js): s = changed keys, d = removed keys. Without this the bot
+            # keeps a stale state (boat hold, fish basket, energy, need …) once the server sends only deltas.
+            if self.you is None or not isinstance(data, dict):
+                return
+            you = {**self.you, **(data.get("s") or {})}
+            for k in data.get("d") or []:
+                you.pop(k, None)
+            self.you = you
 
         @sio.on("clock")
         def on_clock(data):
