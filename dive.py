@@ -483,6 +483,13 @@ def run(c, args):
             if d.farm and d.farm.due():
                 d.farm.trip()
                 continue
+            if d.farm and d.farm.stop_diving():
+                c.report("using up Sò điệp – waiting for the Lồng bè")
+                spot = d.farm.wait_spot()
+                if spot and d.dist(spot) > 3:
+                    d.walk(spot, "Lồng bè (waiting)")
+                d.idle(15)
+                continue
             if d.sell_due():
                 d.sell_trip()
                 continue

@@ -14,8 +14,9 @@ ls:shop:collect {shop}; stand at the front of the Lồng bè / Lán (reach 3 m).
 State: you.lamson.shops[<id>] = {owner, until, longbe | kimhoan: {recipe, qty, out, readyAt} | null}.
 
 A trip (west along the đường làng nghề): Lồng bè first (collect the pearls, start the next Mẻ), then the Lán on the way
-back (collect the jewellery, start the next Mẻ). The first trip starts when the bag holds --trip-at Sò điệp (default 150);
-after that the bot walks over whenever a Mẻ is ready, the Lồng bè is empty or 3+ Trang sức can be made.
+back (collect the jewellery, start the next Mẻ). It dives until the bag holds --trip-at Sò điệp (default 150), then stops diving and uses them up: it waits at
+its Lồng bè, puts Hàu in whenever the Lồng bè is free and makes Trang sức as soon as there are 4 pearls. When no
+Sò điệp can be used any more (fewer than 2, or no money for Hàu), it dives again up to --trip-at.
 Nothing is sold in this mode unless --sell-at is given (then only the Sò điệp above --keep, never the pearls).
 Diving is faster than the Lồng bè uses Sò điệp (8 per 12 min), so with a full bag the bot waits until there is room.
 
@@ -72,6 +73,7 @@ class PearlFarm:
         self.hau_qty = max(1, min(HAU["max"], int(getattr(args, "hau", HAU["max"]) or HAU["max"])))
         self.renew = getattr(args, "renew", True)
         self.last_trip = -1e9
+        self.using = False        # True: bag reached --trip-at, no diving until the Sò điệp are used up
         self.pause = {"cage": 0.0, "shed": 0.0}
         self.stats = {"trips": 0, "hau": 0, "pearls": 0, "jewels_started": 0, "jewels": 0, "spent": 0, "renewals": 0}
 
@@ -151,7 +153,34 @@ class PearlFarm:
         return self.jewel_qty() >= least
 
     def due(self):
-        return time.monotonic() - self.last_trip >= MIN_GAP and (self.cage_todo() or self.shed_todo(OWN_TRIP_JEWELS))
+        least = 1 if self.using else OWN_TRIP_JEWELS
+        return time.monotonic() - self.last_trip >= MIN_GAP and (self.cage_todo() or self.shed_todo(least))
+
+    # ---------- Collect, then use up ----------
+    def can_use(self):
+        """Can the Sò điệp in the bag still go somewhere (Hàu or Trang sức)?"""
+        so, now = self.mats("so_diep"), time.monotonic()
+        hau = so >= HAU["use"] and self.hau_money() >= HAU["cost"] and now >= self.pause["cage"]
+        cid = self.own(CAGES)
+        pearls_coming = self.mats("ngoc_trai") >= JEWEL["pearls"] or bool(cid and self.job(cid, HAU["kind"]))
+        jewel = so >= JEWEL["shells"] and pearls_coming and now >= self.pause["shed"]
+        return hau or jewel
+
+    def stop_diving(self):
+        """Dive until the bag holds --trip-at Sò điệp, then use them up in the Lồng bè / Lán, then dive again."""
+        so = self.mats("so_diep")
+        if not self.using and so >= self.d.trip_at and self.can_use():   # no money for Hàu: just dive on
+            self.using = True
+            self.c.log(f"🛑 {so} Sò điệp collected – no more diving, using them up in the Lồng bè / Lán.")
+        elif self.using and not self.can_use():
+            self.using = False
+            self.c.log(f"✅ Sò điệp used up ({so} left) – diving again until {self.d.trip_at}.")
+        return self.using
+
+    def wait_spot(self):
+        """While using up: wait at the own Lồng bè (the Lán is 85 m away, the toilet Chợ Cá 15 m)."""
+        cid = self.own(CAGES)
+        return CAGES[cid] if cid else None
 
     # ---------- Lease ----------
     def lease(self, sid, rent, label):

@@ -568,9 +568,10 @@ If the account is in Bình Minh, the bot first takes the Tàu cao tốc to the i
 | Lán H1–H6 (đường làng nghề, 70,000đ / 7 game days) · 📿 Xâu trang sức ngọc trai | 4 Ngọc trai + 3 Sò điệp + 2 energy, max. 12 per Mẻ | 1 Trang sức ngọc trai (inventory), 20 game min each |
 
 1. The bot dives until the bag holds `--trip-at` Sò điệp (default 150). Then it walks west along the roads to the Lồng bè, rents it (one per person), starts 4 Lứa Hàu, walks back to the Lán, rents it and starts as many Trang sức as the pearls allow. A short Mẻ (up to 45 s) it waits for and collects right away.
-2. From then on it goes over only when there is something to do: the Hàu are ready (every ~12 min, collect + start the next Mẻ), a Trang sức Mẻ is ready, at least 3 Trang sức can be made, or a lease is in its last 2 game days (renewed). It never walks to a Lồng bè that is still running.
-3. Nothing is sold by default: Sò điệp, Ngọc trai and Trang sức all stay. Diving is faster than the Lồng bè uses Sò điệp (8 per 12 min), so with a full bag the bot waits until the next trip makes room. With `--sell-at N` it sells the Sò điệp above `--keep` (default 40) to Chị Loan once the bag holds N (never the pearls); `--sell-jewelry` also sells the Trang sức.
-4. Toilet, eating and sprinting work as everywhere: on the way it uses the nearest of the island toilets (Bãi Dừa at the bãi lặn, Đường Làng Nghề near the Lán, Chợ Cá near the lồng bè).
+2. Then it stops diving and uses the Sò điệp up: it waits at its Lồng bè, collects the Hàu and starts the next Mẻ whenever it is free, and walks to the Lán to make Trang sức as soon as there are 4 pearls. Leases in their last 2 game days are renewed.
+3. When nothing more can be made (fewer than 2 Sò điệp, or no money for Hàu above `--min-money`), it dives again up to `--trip-at`, and so on. With `--hau 4` the chain uses about 14 Sò điệp per 12 real min, so 60 Sò điệp take about 50 min.
+4. Nothing is sold by default: Sò điệp, Ngọc trai and Trang sức all stay. Diving is faster than the Lồng bè uses Sò điệp (8 per 12 min), so with a full bag the bot waits until the next trip makes room. With `--sell-at N` it sells the Sò điệp above `--keep` (default 40) to Chị Loan once the bag holds N (never the pearls); `--sell-jewelry` also sells the Trang sức.
+5. Toilet, eating and sprinting work as everywhere: on the way it uses the nearest of the island toilets (Bãi Dừa at the bãi lặn, Đường Làng Nghề near the Lán, Chợ Cá near the lồng bè).
 
 Money: rent 160,000đ the first time, then 180,000đ per Mẻ Hàu. `--min-money` stays untouched: if there is not enough, the bot only dives and sells. One cycle of 4 Lứa yields 8 pearls = 2 Trang sức (420,000đ at Chị Loan) for 180,000đ + 14 Sò điệp.
 
