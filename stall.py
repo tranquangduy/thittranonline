@@ -364,7 +364,10 @@ class Keeper:
         self.last_check = -1e9
         self.disabled = False
         self.said = set()
-        self.stats = {"stocked": {}, "till": 0, "renewals": 0}
+        self.stats = {"stocked": {}, "till": 0, "renewals": 0, "ferries": 0}
+        self.ferry_ok = False      # stall mode only: take the ferry to a Sạp on the island (ferry.py)
+        self.move_ok = bool(getattr(args, "stall_move", False))
+        self.ferry_pause = 0.0
         c.keeper = self   # the fleet status table reads the Sạp stock and sales from here
 
     # ---------- Helpers ----------
@@ -575,8 +578,12 @@ class Keeper:
             return False
         if not self.at_stall():
             self.c.report(f"walking to Sạp {sid}")
-            self.c.log(f"Walking to Sạp {sid} ({s['front'][0]:.1f}, {s['front'][1]:.1f}) …")
-            self.c.travel(*s["front"], WALK_SPEED, ANIM_WALK)
+            if s["region"] == "haingoc" or (s["region"] == "binhminh" and self.c.x > 100):
+                import ferry   # island / coming from the ferry quay: along the streets around the known obstacles
+                ferry.walk_to(self.c, s["front"], f"Sạp {sid}", s["region"])
+            else:
+                self.c.log(f"Walking to Sạp {sid} ({s['front'][0]:.1f}, {s['front'][1]:.1f}) …")
+                self.c.travel(*s["front"], WALK_SPEED, ANIM_WALK)
             if not self.at_stall(2.5):
                 return False
         v = self.refresh()
@@ -599,6 +606,7 @@ class Keeper:
             if not v.get("own"):
                 return True
         if not v.get("own"):
+            self.say_once(("taken", sid), f"Sạp {sid} is rented by another player – pick a free one with --stall.")
             return True
         till = int(v.get("till") or 0)
         if till > 0 and self._apply(self.c.act("stall:collect", stall=sid)):
@@ -628,6 +636,21 @@ class Keeper:
         self.tick()
         if not self.enabled or not self.view:
             return False
+        if self.other_stall_blocks():
+            return False
+        if not self.reachable() and self.ferry_ok and time.monotonic() >= self.ferry_pause:
+            import ferry
+            s, here = self.info(), region_of(self.c.x, self.c.z) if self.c.x is not None else None
+            if here and ferry.supported(here, s["region"]):
+                self.say_once(("ferry", self.sid()), f"Sạp {self.sid()} is on {REGION_NAMES[s['region']]}: taking the "
+                              f"Tàu cao tốc there ({ferry.FARE:,}đ).")
+                if ferry.ride(self.c, s["region"], getattr(self.args, "min_money", 0)):
+                    self.stats["ferries"] += 1
+                    self.visit()
+                    return True
+                self.ferry_pause = time.monotonic() + 300
+                self.c.log("Trying the ferry again in 5 min.")
+                return (self.c.x, self.c.z) != moved_from
         if not self.reachable():
             s = self.info()
             here = region_of(self.c.x, self.c.z) if self.c.x is not None else "?"
@@ -639,11 +662,59 @@ class Keeper:
             self.visit()
         return (self.c.x, self.c.z) != moved_from
 
+    def other_stall_blocks(self):
+        """One Sạp per person: True while the account still rents another Sạp than --stall (and can't give it back)."""
+        own = (self.c.you or {}).get("stall")
+        if self.want in (None, "AUTO") or not own or own == self.want:
+            return False
+        if not self.move_ok:
+            self.say_once(("other", own), f"This account still rents Sạp {own}; one Sạp per person, so {self.want} "
+                          f"can't be rented. Give {own} back in the game or let its lease run out – or start with "
+                          f"--stall-move: then the bot gives {own} back itself (goods back into the bag, till into "
+                          "the wallet, the rest of its lease is lost).")
+            return True
+        return not self.give_back(own)
+
+    def give_back(self, own):
+        """--stall-move: walk to the old Sạp, empty the till, give it back (stall:release). True if done."""
+        import ferry
+        s = STALLS.get(own)
+        if not s:
+            return False
+        here = region_of(self.c.x, self.c.z) if self.c.x is not None else None
+        if here != s["region"]:
+            if not (self.ferry_ok and ferry.supported(here, s["region"]) and time.monotonic() >= self.ferry_pause
+                    and ferry.ride(self.c, s["region"], getattr(self.args, "min_money", 0))):
+                self.say_once(("other-far", own), f"Sạp {own} ({REGION_NAMES[s['region']]}) has to be given back on site "
+                              "first – the account is not there.")
+                self.ferry_pause = time.monotonic() + 300
+                return False
+        self.c.report(f"giving back Sạp {own}")
+        if math.hypot(s["front"][0] - self.c.x, s["front"][1] - self.c.z) > 1.5:
+            ferry.walk_to(self.c, s["front"], f"Sạp {own}", s["region"])
+        v = self.c.act("stall:view", stall=own, quiet=True) or {}
+        till = int((v.get("stall") or {}).get("till") or 0)
+        if till and self.c.act("stall:collect", stall=own):
+            self.stats["till"] += till
+            self.c.log(f"Sạp {own}: till emptied +{till:,}đ.")
+        if not self.c.act("stall:release", stall=own):
+            self.say_once(("release-no", own), f"Giving back Sạp {own} rejected: {self.c.last_error}.")
+            return False
+        self.c.log(f"Sạp {own} given back (goods back in the bag) – moving to Sạp {self.want}.")
+        self.c.sleep(1.0)
+        if (self.c.you or {}).get("stall") == own:
+            self.c.you["stall"] = None   # the next 'you' update confirms it
+        self.view = None
+        self.tick(force=True)
+        return True
+
     def summary(self):
         if not self.want:
             return None
         st = ", ".join(f"{n}× {item_name(i)}" for i, n in self.stats["stocked"].items()) or "nothing"
         out = f"Sạp: stocked {st} · till emptied {self.stats['till']:,}đ · renewed {self.stats['renewals']}×"
+        if self.stats["ferries"]:
+            out += f" · ferry trips {self.stats['ferries']}"
         if self.auto and self.view:
             prices = ", ".join(f"{item_name(i)} {int(s.get('price') or 0):,}đ" for i, s in self.stock().items()
                                if s and s.get("price"))
@@ -654,6 +725,7 @@ class Keeper:
 def run(c, args):
     """Mode 'stall': only tend the Sạp – stand at the Sạp (more customers), restock, empty the till, renew."""
     k = Keeper(c, args, default="auto")
+    k.ferry_ok = getattr(args, "stall_ferry", True)
     for _ in range(20):
         if c.clock_now() is not None or not c.alive:
             break

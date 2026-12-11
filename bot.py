@@ -245,7 +245,12 @@ def build_parser():
     sc.add_argument("--no-renew", dest="renew", action="store_false", help="do not renew the lease automatically")
     sc.add_argument("--no-rent", dest="rent", action="store_false",
                     help="do NOT rent the spot again if it is free (e.g. after a missed renewal)")
-    sub.add_parser("stall", parents=[common], help="Only tend the Sạp chợ (stand at the Sạp, restock, renew)")
+    ss = sub.add_parser("stall", parents=[common], help="Only tend the Sạp chợ (stand at the Sạp, restock, renew)")
+    ss.add_argument("--no-ferry", dest="stall_ferry", action="store_false",
+                    help="don't take the Tàu cao tốc to a Sạp on Đảo Hải Ngọc (HN_C1–HN_C6) or back to Bình Minh")
+    ss.add_argument("--stall-move", action="store_true",
+                    help="if the account still rents another Sạp than --stall, give that one back first "
+                         "(goods back into the bag, till into the wallet, the rest of its lease is lost)")
 
     sm = sub.add_parser("mine", parents=[common],
                         help="Mỏ Đá Quý Lâm Sơn: Giấy phép KS, dig Đá quý thô / Đất sét đỏ, rings and Bình gốm")

@@ -443,7 +443,11 @@ Where the bot stands:
 - `boat`: after every trip, but only when restocking or emptying the till is due.
 - `pier`: between two casts if needed, then back to the fishing spot.
 
-**Areas:** The bot can only walk within the same area. Bình Minh (C1–C3 Chợ cảng, P1–P3 Phố Thương Mại, V1–V3 sân vận động, M1–M2 Chợ Đầu Mối), Đảo Hải Ngọc (HN_C1–HN_C3 Chợ Cá, about 80 m from LB5, HN_C4–HN_C6 Chợ Du lịch bến phà) and Lâm Sơn (LS_C1–LS_C6) are separated by ferry or train, which the bot doesn't take. If the Sạp is in a different area from the account, only renewing, opening and prices run. The log reports this once.
+**Areas:** Bình Minh (C1–C3 Chợ cảng, P1–P3 Phố Thương Mại, V1–V3 sân vận động, M1–M2 Chợ Đầu Mối), Đảo Hải Ngọc (HN_C1–HN_C3 Chợ Cá, about 80 m from LB5, HN_C4–HN_C6 Chợ Du lịch bến phà) and Lâm Sơn (LS_C1–LS_C6) are separated by ferry or train. In the `stall` mode the bot takes the ⛴️ Tàu cao tốc between Bình Minh and Đảo Hải Ngọc by itself (see below). It doesn't take the train to Lâm Sơn, and in the other modes it doesn't travel at all. If the Sạp is in a different area from the account, only renewing, opening and prices run; the log reports this once.
+
+**Sạp on Đảo Hải Ngọc** (`python bot.py stall --stall HN_C1`, or `TT_MODE_n=stall` + `TT_STALL_n=HN_C1`): an account in Bình Minh walks along the Đường Cảng to the ferry quay (Bến tàu cao tốc, east end of the harbor), waits for the ferry and boards it (`train:board`, 25,000đ). A ferry leaves every 60 real seconds; the crossing takes about 15 seconds. On the island it walks from the pier up the trục chính and along the đường làng nghề to the Chợ Cá (about 200 m), rents the Sạp if it is free (60,000đ) and stays there. Both walks go in stages around the known buildings, sheds, kiosks and counters; anything else in the way is learned like in the other modes. `--no-ferry` switches the ferry off.
+
+**One Sạp per person:** an account that still rents another Sạp (e.g. C1) can't rent HN_C1. The bot says so in the log and waits. With `--stall-move` it walks to the old Sạp first, empties the till and gives it back (`stall:release`: goods back into the bag, the rest of the old lease is lost), then takes the ferry. If HN_C1 belongs to another player, the bot reports it and stops tending the Sạp; pick a free one (HN_C2, HN_C3).
 
 **Newbie Sạp:** C3, P3, V3 and M2 (one per Bình Minh market zone) can only be rented up to level 8, at half rent (35,000đ). From level 9 the account "graduates": the current lease runs out but can't be renewed. The bot doesn't rent a newbie Sạp above level 8, stops renewing it from level 9 and logs once how long it still sells; then pick a normal Sạp with `--stall` / `TT_STALL_<n>`.
 
@@ -637,6 +641,14 @@ State: `you.permits.KS = {until}`, `you.mats` (`da_quy_tho`, `kim_cuong_tho`, `d
 
 Standing spot in front of the counter: 2 m in front of the Sạp center, e.g. C1 (18, −56.6), HN_C1 (266, −311). `you.stall` is the ID of your own Sạp.
 
+**Ferry** (`/shared/travel.js` → `ROUTES.haingoc`, `ferryPose`; `/shared/regions.js` → `platformAt`)
+
+| Event | Payload | Note |
+|---|---|---|
+| `train:board` | – | Stand on the quay (Bình Minh `PORT.quay` x 143…167, z −74…−66.5; island `HAINGOC.pier`) while the ferry is docked. Fare 25,000đ. `you.train` is set while riding; the server puts you ashore with `pos` (Bình Minh 155, −70; island 165, −222). |
+
+Timetable: period 120 game min, shifted by 30: Bình Minh → island in [0, 30), docked at the island [30, 60), back [60, 90), docked in Bình Minh [90, 120).
+
 **Inventory** (`/js/panels.js`, `/shared/world.js` → `ITEMS`)
 
 | Action | Payload | Notes |
@@ -680,6 +692,7 @@ The hold takes 20 fish. The fishing fleet pays 65% of the market price. Top spee
 | `handover.py` | Handover from a boat account to a Sạp account (face-to-face trade) |
 | `packing.py` | Packing fish (`fish:pack`) and eating (Khay cá tươi) |
 | `stall.py` | Managing the Sạp chợ (`stall` mode and `--stall` in the other modes) |
+| `ferry.py` | Tàu cao tốc Bình Minh – Đảo Hải Ngọc (timetable, boarding) and walking along the streets on both sides |
 
 
 Sạp	Faktor für Hải sản	Ø 5–22 Uhr
