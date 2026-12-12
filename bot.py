@@ -172,7 +172,7 @@ def build_parser():
     common.add_argument("--min-money", type=int, default=0, help="money reserve that is never spent")
     common.add_argument("--toilet-at", type=int, default=needs.WARN, metavar="NEED",
                         help="go to the nearest toilet once the need reaches this (0–85, default %(default)s; 0 = never). "
-                             "Holding it at 85+ for 5 min makes you sick (Đau bụng). Modes: dive, boat, pier")
+                             "Holding it at 85+ for 5 min makes you sick (Đau bụng). Modes: dive, boat, pier, mine")
     common.add_argument("--run-speed", type=float, default=tt_client.RUN_SPEED, metavar="M/S",
                         help="run like Shift in the browser on every walk (browser: 9 m/s; default %(default)s). "
                              "Not with a cold or an urgent need; if the server keeps rejecting it the bot walks")

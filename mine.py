@@ -15,6 +15,8 @@ Flow (endless loop until Ctrl+C; without energy/food the bot waits for regenerat
        nhan      Mài nhẫn đá quý      3 Đá quý thô + 15,000đ + 2 energy                -> Nhẫn đá quý Lâm Sơn
        gom       Nặn & nung bình gốm  4 Đất sét đỏ + 8,000đ + 3 energy                 -> Bình gốm đất đỏ Lâm Sơn
      2 Đá quý thô stay reserved for every Kim cương thô that is still waiting for its ring.
+  4. Need ≥ --toilet-at (default 60) -> 🚻 Nhà vệ sinh Mỏ Đá Quý, right beside the mine wall (needs.py), then back to
+     work. Sickness -> take the cure if it is in the inventory.
   Rings and Bình gốm stay in the inventory (Bình gốm only sells to player shops, NPCs do not buy it).
 
 Data from /shared/townlife.js (TOWN_PERMITS.KS, PERMIT_RENEW_DAYS, GEM_NODES, GEM_GATHER, GEM_RECIPES,
@@ -27,6 +29,7 @@ import math
 import random
 import time
 
+import needs
 import packing
 import pathing
 import stall
@@ -49,6 +52,8 @@ BACKOFF_MAX = 1800            # s: a rejected spot / permit is retried after 60 
 
 HOURS = (6, 22)               # Xưởng mài opening hours (game time)
 CUT_MAX = 10                  # pieces per ls:gemcut (like the browser's input field)
+TOILET = needs.TOILETS["ls_wc_mo"]   # front (1128.3, 250), 10–40 m from the Mỏm đá quý
+TOILET_RETRY = 60             # s: pause after the toilet could not be reached / used
 NEAR_TUAN = 15.0              # m: from here a detour to Anh Tuấn for crafting is cheap
 FULL_AT = MAT_CAP - 10        # bag almost full -> go crafting even if it is a detour
 
@@ -214,13 +219,14 @@ class Miner:
         self.walk_fails = 0                   # walks the server stopped with position resets, in a row
         self.permit_next = 0.0                # time.monotonic() of the next permit attempt
         self.craft_pause = 0.0                # time.monotonic() until which crafting is paused after a rejection
+        self.toilet_pause = 0.0               # time.monotonic() until which the toilet is skipped after a failure
         self.wait_key = None                  # so "Waiting …" is only logged once per state
         self.tired_said = False               # "Energy too low" once per hungry phase
         self.full = set()                     # materials whose bag is full (logged once per full phase)
         self.last_ping = time.monotonic()
         self.said = set()
         self.stats = {"digs": {k: 0 for k in GATHER}, "got": {m: 0 for m in MAT_NAMES},
-                      "crafted": {}, "fees": 0, "renewals": 0}
+                      "crafted": {}, "fees": 0, "renewals": 0, "toilet": 0}
 
     # ---------- State ----------
     def mats(self, item):
@@ -291,6 +297,23 @@ class Miner:
             if time.monotonic() - self.last_ping > 45:
                 self.c.send_pos(ANIM_IDLE)
                 self.last_ping = time.monotonic()
+            if self.toilet_due():
+                return
+
+    # ---------- Toilet, sickness ----------
+    def toilet_due(self):
+        return needs.due(self.c, self.args) and time.monotonic() >= self.toilet_pause
+
+    def relieve(self):
+        """Cure a sickness, go to the mine toilet when the need is high. True if the toilet was used."""
+        needs.cure(self.c, self.args)
+        if not self.toilet_due():
+            return False
+        if needs.use(self.c, TOILET, self.goto):
+            self.stats["toilet"] += 1
+            return True
+        self.toilet_pause = time.monotonic() + TOILET_RETRY
+        return False
 
     # ---------- 1. Giấy phép KS ----------
     def permit_step(self, now):
@@ -508,7 +531,9 @@ def run(c, args):
           else f"{fmt_left(p['until'] - now)} left" if p["until"] > now else "expired")
     c.log(f"Mỏ Đá Quý Lâm Sơn · dig: {', '.join(m.kinds) or 'off'} · craft: {', '.join(m.recipes) or 'off'} · "
           f"Giấy phép KS: {ks}" + ("" if args.renew else " (auto-renew off)"))
-    c.log("Food: " + packing.menu_text(args) + f" · bag: {m.bag_text()}")
+    c.log("Food: " + packing.menu_text(args) + " · toilet: "
+          + (f"at need {needs.threshold(args)} ({TOILET['name']})" if needs.threshold(args) else "off (--toilet-at 0)")
+          + f" · bag: {m.bag_text()}")
 
     try:
         while c.alive:
@@ -519,6 +544,8 @@ def run(c, args):
                 c.log("The server stopped 5 walks in a row. Walk the character to Anh Tuấn at the Mỏ Đá Quý "
                       "once in the browser, then start the bot again. Stopping.")
                 break
+            if m.relieve():
+                continue
             now = c.clock_now()
             if m.permit_step(now):
                 continue
@@ -552,6 +579,6 @@ def run(c, args):
           + ", ".join(f"{n} {MAT_NAMES[k]}" for k, n in s["got"].items()))
     crafted = ", ".join(f"{n}× {RECIPES[r]['out_name']}" for r, n in s["crafted"].items()) or "nothing"
     c.log(f"Crafted: {crafted} · fees {s['fees']:,}đ · Giấy phép KS bought {s['renewals']}× "
-          f"({s['renewals'] * PERMIT_PRICE:,}đ) · position corrections: {c.corrections}")
+          f"({s['renewals'] * PERMIT_PRICE:,}đ) · toilet {s['toilet']}× · position corrections: {c.corrections}")
     if m.keeper.summary():
         c.log(m.keeper.summary())

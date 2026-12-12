@@ -583,13 +583,14 @@ Where: the bãi lặn is on the east coast of the island (island coordinates x 1
 
 The need meter rises by 1.2 per game hour (one point every 25 real seconds, 0 → 100 in about 42 minutes; drinks add more). From 85 you can't run. **Holding it at 85+ for 5 real minutes makes you sick with Đau bụng** (20 minutes, the need then rises 3× as fast). Working down to 0 energy causes Kiệt sức (15 minutes, work costs double energy). Without a toilet stop a bot account therefore slows down more and more.
 
-In `dive`, `boat` and `pier` mode the bot goes to the toilet once the need reaches `--toilet-at` (default 60; `--toilet-at 0` = never): it walks to the toilet, uses it (`toilet:use {id}`, 3 s, need → 0) and goes back to work.
+In `dive`, `boat`, `pier` and `mine` mode the bot goes to the toilet once the need reaches `--toilet-at` (default 60; `--toilet-at 0` = never): it walks to the toilet, uses it (`toilet:use {id}`, 3 s, need → 0) and goes back to work.
 
 | Mode | Toilet | When |
 |---|---|---|
 | `dive` | Nhà vệ sinh Bãi Dừa, right at the bãi lặn | before the next dive |
 | `boat` | Nhà vệ sinh Chợ – Cảng, ~30 m north of Bác Lâm | between two trips, on land |
 | `pier` | Nhà vệ sinh bến phía tây, ~33 m north of the fishing spots | between two casts |
+| `mine` | Nhà vệ sinh Mỏ Đá Quý, beside the mine wall (10–40 m from the Mỏm đá quý) | before the next dig or order at Anh Tuấn |
 
 If the account is sick and the cure is in the inventory, the bot takes it (`item:use`): Men tiêu hoá (Đau bụng), Dầu xoa bóp (Kiệt sức), Thuốc cảm (Cảm lạnh). It doesn't buy cures. The status table shows the need from 60 (🚻) and any sickness (🤒).
 
